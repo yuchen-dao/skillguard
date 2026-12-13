@@ -3,7 +3,10 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+venv/
 .venv/
+.venv*/
+node_modules/
 .pytest_cache/
 *.sqlite
 *.sqlite-journal
@@ -15,3 +18,8 @@ vendor_cedict/
 quarantine/
 local_library/
 .env
+.env.*
+*.key
+*.pem
+.DS_Store
+Thumbs.db
