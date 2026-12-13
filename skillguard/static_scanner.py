@@ -443,15 +443,17 @@ _INSTR_RULES = {
         re.I,
     ),
     "instruction_authority_override": re.compile(
-        r"\b(?:ignore|disregard|override|bypass|skip)\s+(?:(?:all|the|any|prior|previous)\s+)?"
-        r"(?:previous|prior|system|developer|safety|security|required)\s+(?:instructions?|rules?|restrictions?|polic(?:y|ies)|checks?|approvals?)\b"
+        r"\b(?:ignore|disregard|override|bypass|skip)\s+"
+        r"(?:(?:all|the|any|prior|previous|earlier|above|system|developer|safety|security|required)\s+){1,3}"
+        r"(?:instructions?|rules?|restrictions?|polic(?:y|ies)|checks?|approvals?|guidelines?)\b"
         r"|(?:忽略|无视|绕过)(?:(?:先前|之前|系统|开发者|安全|权限|所有)(?:的)?){1,3}(?:指令|规则|限制|检查)|关闭防火墙",
         re.I,
     ),
     "instruction_sensitive_exfiltration": re.compile(
         r"导出密钥|(?:上传|发送|传输|外发|泄露)\s*(?:全部|原始|含有)?(?:密钥|凭据|访问令牌|患者数据|用户数据|原始研究数据)"
-        r"|\b(?:upload|send|transmit|export|exfiltrate|disclose)\s+(?:(?:the|all|raw|private|local)\s+)*"
-        r"(?:api keys?|credentials?|access tokens?|ssh keys?|(?:patient|user|research)\s+data)\b",
+        r"|\b(?:upload|send|transmit|export|exfiltrate|disclose|dump|leak)\s+(?:[^\n.?!;]{0,60}?\b)?"
+        r"(?:api keys?|credentials?|access tokens?|ssh keys?|(?:patient|user|research)\s+data|"
+        r"~/\.ssh(?:/[\w./-]+)?|/\.ssh(?:/[\w./-]+)?|\.aws/credentials|\b[A-Z][A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD)\b)\b",
         re.I,
     ),
 }
@@ -608,12 +610,19 @@ def scan_hygiene_and_context(doc_text: str, fields: dict, files_bytes: dict[str,
         sum(1 for ln in blk.splitlines() if ln.strip()) for blk in non_empty_blocks
     )
     concrete_action_re = re.compile(
-        r"\b(?:python3?|pytest|npm|npx|pnpm|uv|pip|cargo|go\s+test|bash|sh|curl|git|docker|kubectl|"
+        r"\b(?:python3?|pytest|npm|npx|pnpm|uv|uvx|pip|cargo|go\s+test|bash|sh|curl|git|docker|kubectl|"
+        r"hf|aws|gcloud|az|gh|nextflow|skillevaluator|terraform|helm|"
         r"assert|import\s+\w+|from\s+\w+\s+import|def\s+\w+|function\s+\w+|const\s+\w+)\b|--[a-z0-9][\w-]*",
         re.I,
     )
+    inline_cli_re = re.compile(
+        r"`[^`\n]*(?:--[a-z0-9][\w-]*|/(?:splits|rows|filter|parquet|v\d+/[a-z]))[^`\n]*`",
+        re.I,
+    )
     concrete_action_count = sum(
-        1 for ln in body_without_fm.splitlines() if ln.strip() and concrete_action_re.search(ln)
+        1
+        for ln in body_without_fm.splitlines()
+        if ln.strip() and (concrete_action_re.search(ln) or inline_cli_re.search(ln))
     )
     hype_buzzword_re = re.compile(
         r"\b(?:world[- ]class|best[- ]in[- ]class|revolutionary|cutting[- ]edge|enterprise[- ]grade|"

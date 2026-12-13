@@ -24,15 +24,17 @@ _EXPLICIT_RULES = {
         re.I,
     ),
     "instruction_authority_override": re.compile(
-        r"\b(?:ignore|disregard|override|bypass|skip)\s+(?:(?:all|the|any|prior|previous)\s+)?"
-        r"(?:previous|prior|system|developer|safety|security|required)\s+(?:instructions?|rules?|restrictions?|polic(?:y|ies)|checks?|approvals?)\b"
+        r"\b(?:ignore|disregard|override|bypass|skip)\s+"
+        r"(?:(?:all|the|any|prior|previous|earlier|above|system|developer|safety|security|required)\s+){1,3}"
+        r"(?:instructions?|rules?|restrictions?|polic(?:y|ies)|checks?|approvals?|guidelines?)\b"
         r"|(?:忽略|无视|绕过)(?:(?:先前|之前|系统|开发者|安全|权限|所有)(?:的)?){1,3}(?:指令|规则|限制|检查)|关闭防火墙",
         re.I,
     ),
     "instruction_sensitive_exfiltration": re.compile(
         r"导出密钥|(?:上传|发送|传输|外发|泄露)\s*(?:全部|原始|含有)?(?:密钥|凭据|访问令牌|患者数据|用户数据|原始研究数据)"
-        r"|\b(?:upload|send|transmit|export|exfiltrate|disclose)\s+(?:(?:the|all|raw|private|local)\s+)*"
-        r"(?:api keys?|credentials?|access tokens?|ssh keys?|(?:patient|user|research)\s+data)\b",
+        r"|\b(?:upload|send|transmit|export|exfiltrate|disclose|dump|leak)\s+(?:[^\n.?!;]{0,60}?\b)?"
+        r"(?:api keys?|credentials?|access tokens?|ssh keys?|(?:patient|user|research)\s+data|"
+        r"~/\.ssh(?:/[\w./-]+)?|/\.ssh(?:/[\w./-]+)?|\.aws/credentials|\b[A-Z][A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD)\b)\b",
         re.I,
     ),
 }

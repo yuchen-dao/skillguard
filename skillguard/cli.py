@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     p_res.add_argument("--llm", action="store_true", help="Enable optional LLM query refinement (uses SKILLGUARD_LLM_API_KEY).")
     p_res.add_argument("--min-tier", choices=["A", "B", "C"], default="B")
     p_res.add_argument("--sub-category", default=None)
-    p_res.add_argument("--budget", type=int, default=900)
+    p_res.add_argument("--budget", type=int, default=1400)
     p_res.add_argument("--json", action="store_true")
 
     p_imp = sub.add_parser("import", help="Batch-vet and import A/B skills from a local folder or GitHub repo into ~/.skillguard/library.")

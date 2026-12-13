@@ -8,7 +8,7 @@ from .quality_grader import grade_intrinsic_quality
 from .sandbox_runner import run_tier3_sandbox_probe
 from .subtaxonomy import SUBDISCIPLINE_TAXONOMY, classify_subdisciplines
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 __all__ = [
     "__version__",

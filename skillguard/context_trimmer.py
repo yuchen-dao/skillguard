@@ -5,13 +5,20 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from .bilingual_dict import translate_zh_to_english_query
+from .bilingual_dict import (
+    DOMAIN_ALIASES,
+    ZH_LIGHT_STOPWORDS,
+    extract_zh_tech_expansions,
+    translate_zh_to_english_query,
+)
 
 _ACTIONABLE_HEADING_RE = re.compile(
-    r"usage|command|cli|workflow|step|quick|example|verif|test|troubleshoot|error|pitfall|limit|config|script|用法|步骤|命令|示例|验收|排错|限制",
+    r"usage|command|cli|workflow|step|quick|example|verif|test|troubleshoot|error|pitfall|limit|config|script|choose|model|用法|步骤|命令|示例|验收|排错|限制",
     re.I,
 )
 _FLUFF_HEADING_RE = re.compile(r"overview|background|philosophy|history|about|introduction|why\s+", re.I)
+_TABLE_RE = re.compile(r"(?m)^\|.+\|\s*\r?\n\|[-:| ]+\|")
+_CLI_FLAG_OR_ENDPOINT_RE = re.compile(r"--[a-z0-9][\w-]*|`[^`\n]+`", re.I)
 _EN_STOP = frozenset({
     "a", "an", "the", "and", "or", "in", "on", "at", "to", "for", "of", "with", "by", "from",
     "is", "are", "be", "how", "what", "my", "your", "this", "that", "use", "using",
@@ -30,10 +37,25 @@ def _query_terms(task: str) -> set[str]:
     if not task.strip():
         return set()
     terms = {w for w in re.findall(r"[a-z0-9]+", task.casefold()) if w not in _EN_STOP and len(w) >= 2}
-    en_exp, pairs = translate_zh_to_english_query(task)
-    if pairs:
-        terms.update(w for w in re.findall(r"[a-z0-9]+", en_exp.casefold()) if w not in _EN_STOP and len(w) >= 2)
-        terms.update(zh for zh, _ in pairs)
+    for _, exps in extract_zh_tech_expansions(task):
+        for t in exps:
+            for part in re.findall(r"[a-z0-9]+", t.casefold()):
+                if part not in _EN_STOP and len(part) >= 2:
+                    terms.add(part)
+    _, pairs = translate_zh_to_english_query(task)
+    for zh, glosses in pairs:
+        if zh in ZH_LIGHT_STOPWORDS:
+            continue
+        terms.add(zh)
+        for g in glosses[:4]:
+            for w in re.findall(r"[a-z0-9]+", g.casefold()):
+                if w not in _EN_STOP and len(w) >= 2:
+                    terms.add(w)
+    for tok in list(terms):
+        for al in DOMAIN_ALIASES.get(tok, ()):
+            for part in re.findall(r"[a-z0-9]+", al.casefold()):
+                if len(part) >= 2:
+                    terms.add(part)
     return terms
 
 
@@ -51,12 +73,36 @@ def _estimate_full_package_tokens(target: Path, assessment: dict) -> int:
     return max(total, int((assessment.get("context_profile") or {}).get("estimated_prompt_tokens") or 0))
 
 
+def _split_hierarchical_chunks(body: str) -> list[str]:
+    """Split body by H2, and subdivide oversized H2 (>350 tokens) into H3 sub-chunks keeping parent header context."""
+    chunks: list[str] = []
+    for h2 in re.split(r"(?m)(?=^##\s+)", body):
+        sec = h2.strip()
+        if not sec:
+            continue
+        if estimate_tokens(sec) > 350 and re.search(r"(?m)^###\s+", sec):
+            lines = sec.splitlines()
+            parent_hdr = lines[0] if lines[0].startswith("## ") else ""
+            sub_parts = re.split(r"(?m)(?=^###\s+)", sec)
+            for idx, sub in enumerate(sub_parts):
+                s_clean = sub.strip()
+                if not s_clean:
+                    continue
+                if idx > 0 and parent_hdr and not s_clean.startswith("## "):
+                    chunks.append(f"{parent_hdr}\n{s_clean}")
+                else:
+                    chunks.append(s_clean)
+        else:
+            chunks.append(sec)
+    return chunks
+
+
 def build_token_efficient_brief(
     skill_path: Path | str,
     assessment: dict,
     *,
     task: str = "",
-    token_budget: int = 900,
+    token_budget: int = 1400,
 ) -> dict:
     """Slice a vetted Skill into a compact, task-focused progressive brief to minimize Agent token burn.
 
@@ -128,12 +174,11 @@ def build_token_efficient_brief(
     fixed_tokens = estimate_tokens(header_text) + estimate_tokens(footer_text)
     remaining_budget = max(120, int(token_budget) - fixed_tokens)
 
-    # Split body into H2 sections and rank by task relevance + operational utility
-    raw_sections = re.split(r"(?m)(?=^##\s+)", body)
+    # Split body into H2/H3 chunks and rank by task relevance + structured operational utility
+    raw_sections = _split_hierarchical_chunks(body)
     q_terms = _query_terms(task)
     scored_sections: list[tuple[float, int, str]] = []
-    for idx, sec in enumerate(raw_sections):
-        sec_clean = sec.strip()
+    for idx, sec_clean in enumerate(raw_sections):
         if not sec_clean:
             continue
         first_line = sec_clean.splitlines()[0]
@@ -141,12 +186,18 @@ def build_token_efficient_brief(
         sec_words = set(re.findall(r"[a-z0-9]+", low))
         overlap = len(q_terms & sec_words) + sum(1 for t in q_terms if not t.isascii() and t in sec_clean)
         has_code = "```" in sec_clean
+        has_table = bool(_TABLE_RE.search(sec_clean))
+        has_cli_or_ref = bool(_CLI_FLAG_OR_ENDPOINT_RE.search(sec_clean))
         score = 3.0 * overlap
         if has_code:
             score += 4.0
+        if has_table:
+            score += 2.5
+        if has_cli_or_ref:
+            score += 1.5
         if _ACTIONABLE_HEADING_RE.search(first_line):
             score += 3.0
-        if _FLUFF_HEADING_RE.search(first_line) and not has_code:
+        if _FLUFF_HEADING_RE.search(first_line) and not has_code and not has_table:
             score -= 2.0
         if idx == 0 and not first_line.startswith("## "):
             score += 1.0  # concise lead summary
@@ -157,12 +208,13 @@ def build_token_efficient_brief(
     used_tokens = 0
     for _, idx, sec_clean in scored_sections:
         stoks = estimate_tokens(sec_clean)
-        if used_tokens + stoks <= remaining_budget:
+        left = remaining_budget - used_tokens
+        if stoks <= left:
             chosen.append((idx, sec_clean))
             used_tokens += stoks
-        elif not chosen:
-            # Truncate single best section cleanly to fit budget
-            char_limit = max(320, remaining_budget * 3)
+        elif (not chosen) or (left >= 180):
+            # Fill meaningful remaining budget cleanly instead of leaving large sections completely omitted
+            char_limit = max(320, left * 3)
             chosen.append((idx, sec_clean[:char_limit].rstrip() + "\n... [trimmed for token budget]"))
             used_tokens = remaining_budget
             break

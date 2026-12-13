@@ -49,7 +49,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "token_budget": {
                     "type": "integer",
-                    "default": 900,
+                    "default": 1400,
                     "description": "Maximum approximate prompt tokens for the returned progressive skill brief.",
                 },
             },
@@ -146,7 +146,7 @@ class SkillGuardMCPServer:
                 use_llm=bool(args.get("use_llm", False)),
                 sub_category=args.get("sub_category"),
                 min_tier=str(args.get("min_tier", "B")),
-                token_budget=int(args.get("token_budget", 900)),
+                token_budget=int(args.get("token_budget", 1400)),
             )
         if name == "inspect_skill":
             return self.manager.inspect_target(
@@ -193,7 +193,7 @@ class SkillGuardMCPServer:
                 result: Any = {
                     "protocolVersion": proto,
                     "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "skillguard_engine", "version": "1.1.0"},
+                    "serverInfo": {"name": "skillguard_engine", "version": "1.2.0"},
                 }
             elif method == "ping":
                 result = {}

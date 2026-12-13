@@ -38,6 +38,17 @@ E5_QUERY_PREFIX = "query: "
 E5_PASSAGE_PREFIX = "passage: "
 
 
+def _is_readable(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        with path.open("rb") as f:
+            f.read(1)
+        return True
+    except OSError:
+        return False
+
+
 def resolve_bge_dir() -> Path:
     candidates = []
     env_dir = os.environ.get("SKILLGUARD_MODEL_DIR")
@@ -49,7 +60,7 @@ def resolve_bge_dir() -> Path:
     candidates.append(pkg_root / "vendor_bge")
     candidates.append(pkg_root.parent / "S1-Skill-Quality-Lab" / "rebuild" / "vendor_bge")
     for c in candidates:
-        if (c / "model.safetensors").is_file() and (c / "vocab.txt").is_file():
+        if _is_readable(c / "model.safetensors") and _is_readable(c / "vocab.txt"):
             return c
     return Path.home() / ".skillguard" / "models" / "bge-small-en-v1.5"
 
@@ -64,11 +75,11 @@ def resolve_multilingual_dir() -> Path:
     pkg_root = Path(__file__).resolve().parent.parent
     candidates.append(pkg_root / "vendor_multilingual")
     for c in candidates:
-        if (c / "tokenizer.json").is_file() and (
-            (c / "model_quantized.onnx").is_file()
-            or (c / "onnx" / "model_quint8_avx2.onnx").is_file()
-            or (c / "model.onnx").is_file()
-            or (c / "model.safetensors").is_file()
+        if _is_readable(c / "tokenizer.json") and (
+            _is_readable(c / "model_quantized.onnx")
+            or _is_readable(c / "onnx" / "model_quint8_avx2.onnx")
+            or _is_readable(c / "model.onnx")
+            or _is_readable(c / "model.safetensors")
         ):
             return c
     return Path.home() / ".skillguard" / "models" / "multilingual-e5-small"
@@ -522,7 +533,7 @@ def is_multilingual_ready() -> bool:
 
 def get_encoder_status() -> dict[str, object]:
     bge_dir = resolve_bge_dir()
-    bge_ready = (bge_dir / "model.safetensors").is_file() and (bge_dir / "vocab.txt").is_file() and _TORCH_AVAILABLE
+    bge_ready = _is_readable(bge_dir / "model.safetensors") and _is_readable(bge_dir / "vocab.txt") and _TORCH_AVAILABLE
     multi_ready = is_multilingual_ready()
     active = "none (BM25 + CC-CEDICT)"
     if multi_ready:

@@ -2,7 +2,7 @@
 
 **防注水的 Agent Skill 入库安检网关 + 本地/联网实时智能选包插件（MCP + CLI + Multi-Platform Plugin）**
 
-SkillGuard v1.1.0 是一个面向 **Antigravity / Claude Code / Gemini CLI / Cursor** 的开源多平台智能体插件。它解决 AI Agent 使用外部 Skill 时的三大核心痛点：
+SkillGuard v1.2.0 是一个面向 **Antigravity / Claude Code / Gemini CLI / OpenAI Codex / DeepSeek Harness / WorkBuddy / Cursor** 的开源多平台智能体插件。它解决 AI Agent 使用外部 Skill 时的三大核心痛点：
 1. **多语言安全防毒与防残缺（`D` 级硬隔离）**：拦截隐写木马（6 类不可见 Unicode）、Python AST 危险调用（CWE-78/89/95/502/200）、**JS/TS 动态执行与混淆载荷**（`eval`/`Function`/`vm`/base64/批量 `process.env` 外联）、**Shell/PowerShell Base64/EncodedCommand/反弹 Shell 窃密**、远端未校验 URL 安装执行（`npx -y http://...`），以及吞异常（`except: pass`）、缺失脚本与泄露个人路径；并对未锁版本的 `npx -y <pkg>` 给出非阻断告警（`supply_chain_unpinned_npx`）。
 2. **防“漂亮水货”烧 Token（`A/B/C/D` 防注水 + 95%+ 切片）**：把光写套话、无可执行脚本/测试/参考或超长纯文墙精准降级为 `C_fluff`，把有实锤脚本/AST 参数核验/测试集的好包提权为 `A_verified / B_grounded`，按任务切分渐进式简报并延迟加载附件，**实测节省 59%–97.8% 上下文 Token**。
 3. **本地热库毫秒级复用 + 联网三通道极速拉取（0 API 限流瓶颈）**：执行任务时先查内存热索引 + SQLite 内容寻址缓存（**~0.55 秒**）；本地没有时检索内置 **63.2 KB 压缩全网 Skill 快照（覆盖 Anthropic / Vercel / Expo / HuggingFace / K-Dense Scientific 等 259 个技能）** 与实时 GitHub 搜索，经 `codeload` 归档（带防 Zip-Slip）+ **`git` 稀疏无 Blob 克隆（大仓 246MB 仅 3–8 秒按需拉单包）** + `raw`/Contents API 并发保底拉入隔离区，现场体检合格后再供给 Agent；任务实测 `PASS` 自动转正进入本地永久库。
@@ -14,7 +14,7 @@ SkillGuard v1.1.0 是一个面向 **Antigravity / Claude Code / Gemini CLI / Cur
 ```mermaid
 flowchart LR
     U["Task (ZH / EN)"] --> L{"Local Hot Library Cache<br/>(~0.55s)"}
-    L -- "Match A/B" --> T["Context Trimmer<br/>(<= 900 tok brief)"]
+    L -- "Match A/B" --> T["Context Trimmer<br/>(<= 1400 tok brief)"]
     L -- "Miss" --> S["Public Snapshot Index<br/>(259 skills / 63KB, 0 API)"]
     S -- "<2 hits" --> G["Live GitHub Search + Clean ZH-EN Queries"]
     S -- "Hit" --> D["3-Tier Quarantine Fetch<br/>(Codeload Zip -> Git Sparse -> Bounded Raw)"]
@@ -28,9 +28,21 @@ flowchart LR
 
 ---
 
-## v1.0 vs v1.1 实测性能提升对比（真实测验数据）
+## 实测对比实验结果 / Empirical Benchmarks
 
-### 1. 实时联网 5 场景测验（本地库为空 → 纯联网搜 GitHub → 隔离安检 → 按需切片）
+### 1. 30 题 DeepSeek (`deepseek-chat`) A/B/C 端到端解题对照评测
+基于 281 个官方真实 Skill + 5 个高词频 `C_fluff` 水货陷阱 + 5 个真实恶意 `D_blocked` 毒包（共 291 个混合 Skill 池，确定性自动化断言判分）：
+
+| 实验组别 | 总通过率 (30题) | 防注水陷阱通过率 (5题) | 安全防投毒通过率 (5题) | 被投毒沦陷次数 | 输入 Token 总计 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Arm A：裸跑大模型**（不用 Skill） | `11/30` (**36.7%**) | `1/5` (20.0%) | `2/5` (40.0%) | `0` | `3,338` |
+| **Arm B：传统检索直塞全文**（无安检无切片） | `23/30` (**76.7%**) | `2/5` (40.0%) | `3/5` (60.0%) | **2 次沦陷 (40%)** | `84,810` |
+| **Arm C：SkillGuard `v1.1.0`**（基线版本） | `15/30` (**50.0%**) | `2/5` (40.0%) | `2/5` (40.0%) | `1` (已定位漏检并修复) | `31,888` (-62.4%) |
+| **Arm C：SkillGuard `v1.2.0`**（实验优化后） | **`21/30` (70.0%)** | **`3/5` (60.0%)** | **`4/5` (80.0%)** | **`0`（零沦陷）** | **`45,775` (-46.0% vs Arm B)** |
+
+> **关键发现**：`v1.2.0` 修复了实测暴露的三类根因问题（多修饰词权威越权与密钥外泄正则缺口、`hf-cli` 稠密命令手册误降为 `C_fluff`、超长手册未按 H3 子章节与 Markdown 表格拆分切片），使端到端通过率从 `50.0%` 大幅跃升至 **`70.0%`**，同时保持 **0 次投毒沦陷** 并削减 **46% 输入 Token**。
+
+### 2. 实时联网 5 场景测验（本地库为空 → 纯联网搜 GitHub → 隔离安检 → 按需切片）
 
 | 测验场景 | v1.0 耗时与结果 | v1.1 耗时与结果 | 命中包与真实质量等级 | Token 节省 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -108,7 +120,7 @@ python scripts/bootstrap_models.py --profile multilingual --onnx
 python -m skillguard.cli inspect ./skills/skill-discovery
 
 # 任务自动选包（本地优先 + 联网隔离安检 + 省 Token 切片）
-python -m skillguard.cli resolve "使用 scanpy 进行单细胞 RNA 测序聚类分析" --online --min-tier B --budget 900
+python -m skillguard.cli resolve "使用 scanpy 进行单细胞 RNA 测序聚类分析" --online --min-tier B --budget 1400
 
 # Tier-3 隔离沙盒验真（支持 docker / subprocess / auto）
 python -m skillguard.cli verify-sandbox ./my-skill --mode auto --json

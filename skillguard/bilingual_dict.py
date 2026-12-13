@@ -9,6 +9,17 @@ from pathlib import Path
 import re
 
 
+def _is_readable(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        with path.open("rb") as f:
+            f.read(1)
+        return True
+    except OSError:
+        return False
+
+
 def resolve_cedict_path() -> Path:
     candidates = []
     env_dir = os.environ.get("SKILLGUARD_MODEL_DIR")
@@ -19,7 +30,7 @@ def resolve_cedict_path() -> Path:
     candidates.append(pkg_root / "vendor_cedict" / "cedict_1_0_ts_utf-8_mdbg.txt.gz")
     candidates.append(pkg_root.parent / "S1-Skill-Quality-Lab" / "rebuild" / "vendor_cedict" / "cedict_1_0_ts_utf-8_mdbg.txt.gz")
     for c in candidates:
-        if c.is_file():
+        if _is_readable(c):
             return c
     return candidates[1]
 

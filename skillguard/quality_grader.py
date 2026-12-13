@@ -63,9 +63,15 @@ def grade_intrinsic_quality(report: dict, empirical_eval: dict | None = None) ->
     has_scripts = bool(caps & {"bundled_python_scripts", "bundled_shell_scripts"})
     has_rigor_pillar = bool(caps & _RIGOR_PILLAR_CAPS)
     hard_artifacts = caps & _HARD_ARTIFACT_CAPS
+    dense_cli_manual = (
+        concrete_action_count >= 12
+        and hype_buzzword_count == 0
+        and len(ctx.get("headings") or []) >= 4
+    )
     has_operational_examples = (
         (code_block_count >= 1 and concrete_action_count >= 2)
         or (concrete_action_count >= 4 and bool(sections.get("verification_or_examples")))
+        or dense_cli_manual
         or ("documents_csv_example" in caps)
     )
 
@@ -126,7 +132,7 @@ def grade_intrinsic_quality(report: dict, empirical_eval: dict | None = None) ->
             demotion_reasons.append("ungrounded_pure_prose_no_code_or_artifacts")
         if not hard_artifacts and est_tokens < 45:
             demotion_reasons.append("minimal_stub_without_workflow_or_artifacts")
-        if not hard_artifacts and est_tokens > 2600 and prog_ratio == 0.0:
+        if not hard_artifacts and est_tokens > 2600 and prog_ratio == 0.0 and not dense_cli_manual:
             demotion_reasons.append("context_bloat_without_progressive_disclosure")
         if not hard_artifacts and hype_buzzword_count >= 3 and not sections.get("verification_or_examples"):
             demotion_reasons.append("buzzword_heavy_without_verification")

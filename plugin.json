@@ -1,7 +1,7 @@
 {
   "name": "skillguard",
   "displayName": "SkillGuard",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Anti-fluff Agent Skill vetting gateway and local/online discovery engine: search GitHub for task-relevant skills, block risky or broken packages, trim prose bloat to save tokens, and curate a verified local skill library.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

@@ -164,7 +164,7 @@ class SkillLibraryManager:
         use_llm: bool = False,
         sub_category: str | None = None,
         min_tier: str = "B",
-        token_budget: int = 900,
+        token_budget: int = 1400,
         limit: int = 3,
     ) -> dict:
         """Primary Agent runtime tool: search local library first, then online GitHub + live vetting + token-saving brief."""
