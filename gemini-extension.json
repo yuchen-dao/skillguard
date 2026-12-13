@@ -1,0 +1,11 @@
+{
+  "name": "skillguard",
+  "version": "1.1.0",
+  "description": "Anti-fluff Agent Skill vetting gateway and local/online discovery engine.",
+  "mcpServers": {
+    "skillguard_engine": {
+      "command": "python",
+      "args": ["-B", "-m", "skillguard.mcp_server"]
+    }
+  }
+}

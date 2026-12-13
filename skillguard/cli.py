@@ -1,0 +1,170 @@
+"""Unified CLI for SkillGuard: inspect, catalog, resolve (local+online), import, feedback, status, serve-mcp."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+from .engine import ProgressiveEvaluationPipeline, assess_skill
+from .library_manager import SkillLibraryManager
+from .mcp_server import SkillGuardMCPServer
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+    parser = argparse.ArgumentParser(prog="skillguard", description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_ins = sub.add_parser("inspect", help="Audit a local skill folder, .md file, or GitHub repo/URL.")
+    p_ins.add_argument("target", type=str)
+    p_ins.add_argument("--json", action="store_true")
+
+    p_cat = sub.add_parser("catalog", help="Evaluate all skills in a local directory.")
+    p_cat.add_argument("path", type=Path)
+    p_cat.add_argument("--cache", type=Path, default=None)
+    p_cat.add_argument("--sub-category", default=None)
+    p_cat.add_argument("--json", action="store_true")
+
+    p_res = sub.add_parser("resolve", help="Resolve the best vetted skill for a task (local library + optional online GitHub).")
+    p_res.add_argument("task", type=str)
+    p_res.add_argument("--online", action="store_true", help="Allow live online GitHub discovery if local library has no match.")
+    p_res.add_argument("--llm", action="store_true", help="Enable optional LLM query refinement (uses SKILLGUARD_LLM_API_KEY).")
+    p_res.add_argument("--min-tier", choices=["A", "B", "C"], default="B")
+    p_res.add_argument("--sub-category", default=None)
+    p_res.add_argument("--budget", type=int, default=900)
+    p_res.add_argument("--json", action="store_true")
+
+    p_imp = sub.add_parser("import", help="Batch-vet and import A/B skills from a local folder or GitHub repo into ~/.skillguard/library.")
+    p_imp.add_argument("source", type=str)
+    p_imp.add_argument("--min-tier", choices=["A", "B", "C"], default="B")
+    p_imp.add_argument("--json", action="store_true")
+
+    p_fb = sub.add_parser("feedback", help="Record PASS/FAIL task outcome to promote or demote a skill.")
+    p_fb.add_argument("skill_name", type=str)
+    p_fb.add_argument("verdict", choices=["PASS", "FAIL"])
+    p_fb.add_argument("--delta", type=float, default=None)
+    p_fb.add_argument("--notes", type=str, default="")
+
+    p_sbx = sub.add_parser("verify-sandbox", help="Run Tier-3 isolated Docker/subprocess verification checks on a skill.")
+    p_sbx.add_argument("target", type=str)
+    p_sbx.add_argument("--mode", choices=["auto", "docker", "subprocess"], default="auto")
+    p_sbx.add_argument("--timeout", type=int, default=15)
+    p_sbx.add_argument("--apply-feedback", action="store_true")
+    p_sbx.add_argument("--json", action="store_true")
+
+    sub.add_parser("status", help="Show local curated library health and model/online readiness.")
+    sub.add_parser("serve-mcp", help="Run the Stdio MCP JSON-RPC 2.0 server.")
+
+    args = parser.parse_args(argv)
+
+    if args.command == "inspect":
+        target_p = Path(args.target)
+        if target_p.exists():
+            rep = assess_skill(target_p, enable_semantic_views=True)
+            out = {"source_type": "local", "target": str(target_p.resolve()), "assessment": rep}
+        else:
+            out = SkillLibraryManager().inspect_target(args.target)
+        if args.json or out["source_type"] == "github":
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+        else:
+            rep = out["assessment"]
+            qg = rep["quality_grade"]
+            pp = rep["purpose_profile"]
+            print(f"=== SkillGuard Scorecard: {rep['name']} ===")
+            print(f"  Quality Tier  : {qg['tier']} ({qg['sub_tier']}) | Substance: {qg['substance_score']}/100")
+            print(f"  Hierarchy Tag : {pp.get('hierarchy_path') or 'abstain'} (confidence: {pp.get('confidence_tier')})")
+            if rep["review_reasons"]:
+                print(f"  [RED] Blocked : {', '.join(rep['review_reasons'])}")
+            if rep["spec_warnings"]:
+                print(f"  [YEL] Warning : {', '.join(sorted({w['rule'] for w in rep['spec_warnings']}))}")
+        return 0
+
+    if args.command == "catalog":
+        pipe = ProgressiveEvaluationPipeline(cache_path=args.cache, enable_semantic_views=False)
+        try:
+            cat = pipe.ingest_catalog(args.path)
+            if args.sub_category:
+                pipe.apply_task_filter(cat, sub_category=args.sub_category)
+        finally:
+            pipe.close()
+        if args.json:
+            print(json.dumps(cat, ensure_ascii=False, indent=2))
+        else:
+            print(f"Assessed: {cat['assessed']} | Tiers: {cat['quality_tier_counts']} | SubDomains: {cat['sub_category_counts']}")
+        return 0
+
+    if args.command == "verify-sandbox" and Path(args.target).exists():
+        from .sandbox_runner import run_tier3_sandbox_probe
+
+        out = run_tier3_sandbox_probe(args.target, mode=args.mode, timeout_sec=args.timeout)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    mgr = SkillLibraryManager()
+
+    if args.command == "serve-mcp":
+        SkillGuardMCPServer(mgr).serve_stdio()
+        return 0
+
+    if args.command == "status":
+        print(json.dumps(mgr.get_status(), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "resolve":
+        out = mgr.resolve_for_task(
+            args.task,
+            enable_online_search=args.online,
+            use_llm=args.llm,
+            sub_category=args.sub_category,
+            min_tier=args.min_tier,
+            token_budget=args.budget,
+        )
+        if args.json:
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+        else:
+            print(f"Status: {out['status']} (source={out['source']}, online={out['online_searched']})")
+            sel = out.get("selected")
+            if sel:
+                br = sel["brief"]
+                print(
+                    f"Selected: {sel['path']} [{sel['quality_tier']} | {sel['substance_score']}/100] "
+                    f"(tokens: {br['injected_tokens']}/{br['full_package_tokens']}, saved {br['savings_pct']}%)"
+                )
+                print("-" * 60)
+                print(br["brief_markdown"])
+            else:
+                print(out.get("message", "No vetted skill selected."))
+        return 0
+
+    if args.command == "import":
+        out = mgr.import_collection(args.source, min_tier=args.min_tier)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "feedback":
+        out = mgr.record_outcome(args.skill_name, verdict=args.verdict, task_gain_delta=args.delta, notes=args.notes)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "verify-sandbox":
+        out = mgr.verify_skill_sandbox(
+            args.target,
+            mode=args.mode,
+            timeout_sec=args.timeout,
+            apply_feedback=args.apply_feedback,
+        )
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

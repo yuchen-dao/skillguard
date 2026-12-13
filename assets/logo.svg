@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="SkillGuard Logo">
+  <defs>
+    <linearGradient id="sgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+  </defs>
+  <path d="M128 28 L208 58 V124 C208 174 174 210 128 228 C82 210 48 174 48 124 V58 Z" fill="url(#sgGrad)" stroke="#0F172A" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M128 48 L190 71 V123 C190 162 164 191 128 207 C92 191 66 162 66 123 V71 Z" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="4"/>
+  <circle cx="118" cy="118" r="28" fill="none" stroke="#FFFFFF" stroke-width="11"/>
+  <line x1="139" y1="139" x2="164" y2="164" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round"/>
+  <path d="M106 118 L115 127 L132 109" fill="none" stroke="#A7F3D0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

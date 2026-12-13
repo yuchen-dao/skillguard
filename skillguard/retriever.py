@@ -1,0 +1,406 @@
+"""Two-Stage Funnel Retriever: BM25 + 125k CC-CEDICT Coarse Recall -> Top-M Multi-Chunk BGE MaxSim Reranker."""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+import math
+import re
+
+from .bilingual_dict import (
+    DOMAIN_ALIASES,
+    ZH_LIGHT_STOPWORDS,
+    extract_zh_tech_expansions,
+    translate_zh_to_english_query,
+)
+from .neural_bge import get_bge_encoder
+from .quality_grader import grade_intrinsic_quality
+
+_EN_STOPWORDS = frozenset({
+    "a", "an", "the", "and", "or", "in", "on", "at", "to", "for", "of", "with", "by", "from", "into",
+    "is", "are", "was", "were", "be", "been", "being", "have", "has", "had", "do", "does", "did",
+    "how", "what", "when", "where", "who", "which", "why", "this", "that", "these", "those",
+    "my", "your", "our", "their", "its", "i", "we", "you", "they", "it", "as", "if", "so", "than",
+})
+_ZH_PARTICLES = frozenset({
+    "的", "了", "着", "过", "给", "后", "前", "里", "上", "下", "中", "把", "被", "让",
+    "和", "与", "或", "在", "从", "对", "向", "做", "用", "是", "有", "个", "更",
+})
+_GENERIC_META_TOKENS = frozenset({
+    "workflow", "workflows", "process", "system", "tool", "tools", "guide", "helper",
+    "manager", "builder", "service", "step", "steps", "pipeline", "app", "application",
+})
+
+
+def _tokenize(text: str) -> list[str]:
+    low = text.casefold()
+    words = re.findall(r"[a-z0-9]+", low)
+    for camel in re.findall(r"[A-Z][a-z0-9]+|[a-z0-9]+", text):
+        clow = camel.casefold()
+        if clow not in words:
+            words.append(clow)
+    for span in re.findall(r"[\u3400-\u9fff]+", low):
+        if len(span) >= 2:
+            words.extend(span[i : i + 2] for i in range(len(span) - 1))
+        else:
+            words.append(span)
+    return words
+
+
+def select_candidates(
+    catalog: dict,
+    task: str,
+    keywords: tuple[str, ...] = (),
+    limit: int = 5,
+    *,
+    enable_bilingual_bridge: bool = True,
+    enable_neural_bge: bool = True,
+    rerank_pool: int = 25,
+) -> dict:
+    """Rank candidates via Two-Stage Funnel (BM25+CC-CEDICT -> Top-M Multi-Chunk BGE MaxSim) + Anti-Shadowing."""
+    if not task.strip() or limit < 1:
+        raise ValueError("A nonempty task and positive limit are required")
+
+    packages = catalog["packages"]
+    legacy = catalog.get("schema_version", 1) < 3
+    relations = catalog.get("relations", [])
+
+    rel_map: dict[str, list[dict]] = defaultdict(list)
+    for edge in relations:
+        kind = edge.get("kind")
+        if kind in {"document_refers_to_file", "explicit_skill_dependency", "nested_subskill_of"}:
+            src, dst = edge.get("source"), edge.get("target")
+            if src and dst:
+                rel_map[src].append({"kind": kind, "target": dst, "status": edge.get("status")})
+
+    doc_tokens_list: list[Counter[str]] = []
+    doc_lengths: list[int] = []
+    literal_vocab_per_pkg: list[set[str]] = []
+    chunks_per_pkg: list[list[str]] = []
+
+    for pkg in packages:
+        r = pkg["assessment"]
+        path_leaf = pkg["path"].rsplit("/", 1)[-1].replace("-", " ").replace("_", " ")
+        purpose = r.get("declared_tags", {}).get("purpose", "")
+        pp = r.get("purpose_profile", {})
+        primary = pp.get("resolved_functional") or pp.get("primary_functional") or r.get("category") or ""
+        non_plat = pp.get("non_platform_functional") or ""
+        facets = " ".join(f["category"] for f in pp.get("functional_facets", []))
+        sub_cats = " ".join(s["id"].replace("-", " ") for s in pp.get("sub_categories", []))
+        platforms = " ".join(pp.get("platform_facets", []))
+        caps = " ".join(r.get("evidence_capabilities", r.get("capability_tags", []))).replace("_", " ")
+        ctx = r.get("context_profile", {})
+        headings = " ".join(ctx.get("headings", []))
+        doc_chunks = list(ctx.get("doc_chunks") or [])
+        if not doc_chunks:
+            doc_chunks = [f"{path_leaf}. {purpose}. {headings}. {primary} {sub_cats} {platforms}".strip()]
+        chunks_per_pkg.append(doc_chunks[:6])
+
+        # Stage A BM25 indexes name, full lead chunk (full description + intro), headings, facets, L2 sub-categories, capabilities
+        lead_desc = doc_chunks[0] if doc_chunks else purpose
+        field_pairs = [
+            (f"{path_leaf} {purpose}", 3),
+            (f"{lead_desc} {headings} {primary} {non_plat} {facets} {sub_cats} {platforms} {caps}", 2),
+            (pkg["path"].replace("/", " ").replace("-", " "), 1),
+        ]
+        tf: Counter[str] = Counter()
+        lit_set: set[str] = set()
+        for text_part, weight in field_pairs:
+            toks = _tokenize(text_part)
+            lit_set.update(toks)
+            for tok in toks:
+                tf[tok] += weight
+        doc_tokens_list.append(tf)
+        doc_lengths.append(sum(tf.values()))
+        literal_vocab_per_pkg.append(lit_set)
+
+    n_docs = len(packages)
+    avgdl = (sum(doc_lengths) / n_docs) if n_docs else 1.0
+    df: Counter[str] = Counter()
+    for tf in doc_tokens_list:
+        for tok in tf:
+            df[tok] += 1
+
+    _LIGHT_QUERY_VERBS = frozenset({
+        "use", "using", "generate", "produce", "edit", "create", "make", "build", "conduct",
+        "perform", "employ", "proceed", "progress", "format", "file", "files",
+    })
+    raw_query = " ".join([task, *keywords])
+    raw_literal_tokens = _tokenize(raw_query)
+    non_stop_literal = [t for t in raw_literal_tokens if t not in _EN_STOPWORDS]
+    literal_q_tokens = non_stop_literal if non_stop_literal else raw_literal_tokens
+    ascii_q_tokens = [
+        t for t in re.findall(r"[a-z0-9]+", raw_query.casefold())
+        if t not in _EN_STOPWORDS and t not in _LIGHT_QUERY_VERBS and len(t) >= 2
+    ]
+
+    en_query_for_bge = raw_query
+    cedict_pairs: list[tuple[str, list[str]]] = []
+    content_zh_pairs: list[tuple[str, list[str]]] = []
+    zh_tech_hits: list[tuple[str, tuple[str, ...]]] = []
+    bridge_tokens: list[str] = []
+    alias_tokens: list[str] = []
+    if enable_bilingual_bridge:
+        zh_tech_hits = extract_zh_tech_expansions(raw_query)
+        matched_tech_zh = {zh for zh, _ in zh_tech_hits}
+        for zh_phrase, terms in zh_tech_hits:
+            bridge_tokens.extend(t.casefold() for t in terms)
+            for t in terms:
+                if "-" in t:
+                    bridge_tokens.extend(part for part in t.casefold().split("-") if len(part) >= 2)
+
+        translated, cedict_pairs = translate_zh_to_english_query(raw_query)
+        if cedict_pairs:
+            filtered_pairs = [
+                (zh, gl)
+                for zh, gl in cedict_pairs
+                if zh not in _ZH_PARTICLES
+                and zh not in ZH_LIGHT_STOPWORDS
+                and not any(zh in mp and len(zh) < len(mp) for mp in matched_tech_zh)
+            ]
+            content_zh_pairs = filtered_pairs if filtered_pairs else [
+                (zh, gl) for zh, gl in cedict_pairs if zh not in _ZH_PARTICLES
+            ]
+            bge_parts: list[str] = list(ascii_q_tokens)
+            for _, terms in zh_tech_hits:
+                bge_parts.extend(terms[:2])
+            for _, glosses in content_zh_pairs:
+                for g in glosses[:6]:
+                    g_toks = [w for w in re.findall(r"[a-z0-9]+", g.casefold()) if w not in _EN_STOPWORDS]
+                    bridge_tokens.extend(g_toks)
+                if glosses:
+                    bge_parts.append(glosses[0])
+            en_query_for_bge = " ".join(dict.fromkeys(bge_parts)) if bge_parts else translated
+        elif zh_tech_hits:
+            bge_parts = list(ascii_q_tokens) + [t for _, terms in zh_tech_hits for t in terms[:2]]
+            en_query_for_bge = " ".join(dict.fromkeys(bge_parts)) or raw_query
+
+    for tok in [*ascii_q_tokens, *bridge_tokens]:
+        for al in DOMAIN_ALIASES.get(tok, ()):
+            if al not in literal_q_tokens and al not in bridge_tokens and al not in alias_tokens:
+                alias_tokens.append(al)
+
+    q_weights: Counter[str] = Counter()
+    for tok in literal_q_tokens:
+        q_weights[tok] += 1.0
+    for tok in bridge_tokens:
+        if tok not in q_weights:
+            q_weights[tok] += 0.7
+    for tok in alias_tokens:
+        if tok not in q_weights:
+            q_weights[tok] += 0.65
+
+    k1 = 1.5
+    b = 0.75
+    bm25_scores: list[float] = []
+    for tf, dl in zip(doc_tokens_list, doc_lengths):
+        if dl == 0:
+            bm25_scores.append(0.0)
+            continue
+        score = 0.0
+        for tok, qw in q_weights.items():
+            f = tf.get(tok, 0)
+            if f <= 0:
+                continue
+            n_df = df.get(tok, 0)
+            idf = math.log(1.0 + (n_docs - n_df + 0.5) / (n_df + 0.5))
+            denom = f + k1 * (1.0 - b + b * (dl / avgdl))
+            score += qw * idf * (f * (k1 + 1.0)) / denom
+        bm25_scores.append(score)
+
+    bm25_pos_indices = [i for i, s in enumerate(bm25_scores) if s > 0]
+    bm25_sorted = sorted(bm25_pos_indices, key=lambda i: (-bm25_scores[i], packages[i]["path"]))
+    bm25_ranks = {idx: rank for rank, idx in enumerate(bm25_sorted, start=1)}
+
+    # Stage B: Two-Stage Cascaded Multi-Chunk Dense MaxSim Reranking on ONLY Top-M funnel candidates!
+    dense_scores: dict[int, float] = {}
+    bge_candidates_encoded = 0
+    enc = get_bge_encoder() if enable_neural_bge else None
+    is_native_multi = bool(enc and getattr(enc, "is_native_multilingual", False))
+    dense_query_text = raw_query if is_native_multi else en_query_for_bge
+    if enc is not None and n_docs > 0 and dense_query_text.strip():
+        backend_tag = getattr(enc, "backend_name", "bge")
+        if n_docs <= max(35, rerank_pool):
+            pool_indices = list(range(n_docs))
+        else:
+            pool_indices = bm25_sorted[:rerank_pool]
+
+        if pool_indices:
+            chunk_cache: dict[str, object] = catalog.setdefault("_bge_chunk_cache", {})
+            to_encode_idx: list[int] = []
+            flat_texts: list[str] = []
+            flat_slices: list[tuple[int, int, int]] = []
+            for idx in pool_indices:
+                c_key = f"{backend_tag}::{packages[idx]['path']}"
+                if c_key not in chunk_cache:
+                    s = len(flat_texts)
+                    c_list = chunks_per_pkg[idx]
+                    flat_texts.extend(c_list)
+                    flat_slices.append((idx, s, len(flat_texts)))
+                    to_encode_idx.append(idx)
+
+            if flat_texts:
+                all_vecs = enc.encode_texts(flat_texts, is_query=False, max_length=160)
+                for idx, s, e in flat_slices:
+                    chunk_cache[f"{backend_tag}::{packages[idx]['path']}"] = all_vecs[s:e]
+                bge_candidates_encoded = len(to_encode_idx)
+
+            q_vec = enc.encode_texts([dense_query_text], is_query=True, max_length=128)[0]
+            for idx in pool_indices:
+                c_vecs = chunk_cache[f"{backend_tag}::{packages[idx]['path']}"]
+                sims = sorted((float(x) for x in (c_vecs @ q_vec)), reverse=True)
+                max_sim = sims[0]
+                sec_sim = sims[1] if len(sims) > 1 else max_sim
+                dense_scores[idx] = 0.78 * max_sim + 0.22 * sec_sim
+
+    dense_ranks: dict[int, int] = {}
+    if dense_scores:
+        dense_pos = [idx for idx, s in dense_scores.items() if s >= 0.56]
+        dense_ranks = {
+            idx: rank
+            for rank, idx in enumerate(sorted(dense_pos, key=lambda i: (-dense_scores[i], packages[i]["path"])), start=1)
+        }
+
+    rrf_k = 60.0
+    literal_q_set = set(literal_q_tokens)
+    content_en_tokens = [t for t in literal_q_tokens if t not in _EN_STOPWORDS and not re.search(r"[\u3400-\u9fff]", t)]
+    enforce_abstention_gate = bool(
+        enable_neural_bge and dense_scores and (len(content_en_tokens) >= 4 or len(content_zh_pairs) >= 3)
+    )
+    bridged_labels = [f"{zh}->[{','.join(en[:3])}]" for zh, en in cedict_pairs]
+    candidates: list[dict] = []
+
+    def _tok_idf(tok: str) -> float:
+        n_df = df.get(tok, 0)
+        return math.log(1.0 + (n_docs - n_df + 0.5) / (n_df + 0.5)) if n_df > 0 else 0.0
+
+    candidate_indices = sorted(set(bm25_ranks) | set(dense_ranks))
+    for i in candidate_indices:
+        pkg = packages[i]
+        lit_set = literal_vocab_per_pkg[i]
+        if enforce_abstention_gate:
+            d_cos = dense_scores.get(i, 0.0)
+            if content_zh_pairs or zh_tech_hits:
+                zh_concept_hits = 0
+                max_zh_hit_idf = 0.0
+                for _, terms in zh_tech_hits:
+                    t_toks = {
+                        part
+                        for t in terms
+                        for part in re.findall(r"[a-z0-9]+", t.casefold())
+                        if part not in _EN_STOPWORDS and part not in _GENERIC_META_TOKENS
+                    }
+                    matched_t = t_toks & lit_set
+                    if matched_t:
+                        zh_concept_hits += 1
+                        for mw in matched_t:
+                            max_zh_hit_idf = max(max_zh_hit_idf, _tok_idf(mw))
+                spec_en_and_alias = (
+                    {t for t in content_en_tokens if t not in _GENERIC_META_TOKENS}
+                    | {al for t in content_en_tokens for al in DOMAIN_ALIASES.get(t, ())}
+                ) & lit_set
+                if spec_en_and_alias:
+                    zh_concept_hits += len(spec_en_and_alias)
+                    for mw in spec_en_and_alias:
+                        max_zh_hit_idf = max(max_zh_hit_idf, _tok_idf(mw))
+                for zh, glosses in content_zh_pairs:
+                    g_toks = {
+                        w
+                        for g in glosses[:6]
+                        for w in re.findall(r"[a-z0-9]+", g.casefold())
+                        if w not in _EN_STOPWORDS and w not in _GENERIC_META_TOKENS
+                    }
+                    matched_en = g_toks & lit_set
+                    if matched_en or (zh in lit_set):
+                        zh_concept_hits += 1
+                        for mw in matched_en:
+                            max_zh_hit_idf = max(max_zh_hit_idf, _tok_idf(mw))
+                        if zh in lit_set:
+                            max_zh_hit_idf = max(max_zh_hit_idf, _tok_idf(zh))
+                if (d_cos < 0.63 and zh_concept_hits == 0) or (
+                    len(content_zh_pairs) >= 5
+                    and zh_concept_hits <= 1
+                    and max_zh_hit_idf < 2.9
+                    and d_cos < 0.64
+                ):
+                    continue
+            else:
+                spec_en_hits = {t for t in (set(content_en_tokens) & lit_set) if t not in _GENERIC_META_TOKENS}
+                if d_cos < 0.56 and len(spec_en_hits) <= 1:
+                    continue
+
+        b_rank = bm25_ranks.get(i)
+        d_rank = dense_ranks.get(i)
+        if dense_scores:
+            # Weight multi-chunk semantic reranking slightly higher when Chinese translation or dense match is active
+            d_weight = 1.25 if cedict_pairs else 1.15
+            b_weight = 1.05
+            score = (b_weight / (rrf_k + b_rank) if b_rank is not None else 0.0) + (
+                d_weight / (rrf_k + d_rank) if d_rank is not None else 0.0
+            )
+            score += 0.002 * max(0.0, dense_scores.get(i, 0.0))
+        else:
+            score = bm25_scores[i]
+
+        r = pkg["assessment"]
+        reasons = list(r["review_reasons"])
+        if legacy and r.get("external_refs"):
+            reasons.append("refresh_external_reference_evidence")
+        qg = r.get("quality_grade") or grade_intrinsic_quality(r)
+        q_tier = qg["tier"]
+        q_weight = float(qg["retrieval_weight"])
+        relevance_score = float(score)
+        final_score = relevance_score * q_weight if (not reasons and q_tier != "D") else relevance_score
+        candidates.append({
+            "path": pkg["path"],
+            "score": round(final_score, 5),
+            "relevance_score": round(relevance_score, 5),
+            "quality_tier": q_tier,
+            "substance_score": qg["substance_score"],
+            "quality_weight": q_weight,
+            "bm25_score": round(float(bm25_scores[i]), 5),
+            "dense_cosine": round(float(dense_scores[i]), 4) if i in dense_scores else None,
+            "matched_terms": sorted(literal_q_set & lit_set),
+            "cedict_expansions": bridged_labels,
+            "purpose": r.get("declared_tags", {}).get("purpose"),
+            "purpose_profile": r.get("purpose_profile"),
+            "identity": r["identity"],
+            "review_reasons": reasons,
+            "adoption": r["decisions"]["adoption"],
+            "duplicate_cluster_id": r.get("duplicate_cluster_id") or pkg["path"],
+            "related_packages": rel_map.get(pkg["path"], []),
+            "collapsed_duplicates": [],
+        })
+
+    candidates.sort(key=lambda item: (-item["score"], item["quality_tier"], item["path"]))
+
+    shortlist: list[dict] = []
+    cluster_rep: dict[str, dict] = {}
+    for cand in candidates:
+        if cand["review_reasons"] or cand["quality_tier"] == "D":
+            continue
+        cid = cand["duplicate_cluster_id"]
+        if cid in cluster_rep:
+            cluster_rep[cid]["collapsed_duplicates"].append(cand["path"])
+        elif len(shortlist) < limit:
+            cluster_rep[cid] = cand
+            shortlist.append(cand)
+
+    review_list = [c for c in candidates if c["review_reasons"] or c["quality_tier"] == "D"][:limit]
+
+    abstained = bool(not shortlist and not review_list)
+    return {
+        "task": task,
+        "keywords": list(keywords),
+        "assessed": len(packages),
+        "abstained": abstained,
+        "abstention_reason": "no_grounded_candidate_above_relevance_floor" if abstained else None,
+        "funnel_stats": {
+            "bm25_candidates": len(bm25_ranks),
+            "bge_rerank_pool": len(dense_scores),
+            "bge_newly_encoded": bge_candidates_encoded,
+        },
+        "shortlist": shortlist,
+        "review": review_list,
+        "errors": catalog["errors"],
+        "skipped_directory_links": catalog["skipped_directory_links"],
+    }

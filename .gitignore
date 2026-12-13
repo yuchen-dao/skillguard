@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+.pytest_cache/
+*.sqlite
+*.sqlite-journal
+*.safetensors
+*.pkl
+vendor_bge/
+vendor_cedict/
+.skillguard/
+quarantine/
+local_library/
+.env

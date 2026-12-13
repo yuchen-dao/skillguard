@@ -1,0 +1,12 @@
+{
+  "name": "skillguard",
+  "displayName": "SkillGuard",
+  "version": "1.1.0",
+  "description": "Anti-fluff Agent Skill vetting gateway and local/online discovery engine: search GitHub for task-relevant skills, block risky or broken packages, trim prose bloat to save tokens, and curate a verified local skill library.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Search local and online skills for single-cell RNA-seq clustering, vet candidates, and load a token-efficient brief",
+    "Audit all skills in a local folder or GitHub repository and import only A/B-tier verified skills into my library",
+    "Show my SkillGuard local library health dashboard and quality tier breakdown"
+  ]
+}

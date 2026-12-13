@@ -1,0 +1,951 @@
+"""Live GitHub Agent Skill discovery, snapshot search, and concurrent quarantined multi-file downloader."""
+
+from __future__ import annotations
+
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import gzip
+import io
+import json
+import math
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+
+from .bilingual_dict import (
+    DOMAIN_ALIASES,
+    ZH_LIGHT_STOPWORDS,
+    extract_zh_tech_expansions,
+    translate_zh_to_english_query,
+)
+from .engine import assess_skill
+from .http_client import DiskHTTPCache
+from .llm_refiner import refine_search_queries
+from .retriever import select_candidates
+
+DEFAULT_SKILL_HUBS: tuple[str, ...] = (
+    "anthropics/skills",
+    "vercel-labs/agent-skills",
+    "expo/skills",
+    "huggingface/skills",
+    "K-Dense-AI/claude-scientific-skills",
+)
+
+_EN_STOP = frozenset({
+    "a", "an", "the", "and", "or", "in", "on", "at", "to", "for", "of", "with", "by", "from", "into",
+    "is", "are", "was", "were", "be", "been", "being", "how", "what", "when", "where", "who", "which",
+    "my", "your", "our", "this", "that", "use", "using", "used", "build", "make", "create", "help",
+    "need", "want", "please", "skill", "skills", "agent", "agents", "generate", "produce", "edit",
+    "compile", "employ", "proceed", "progress", "perform", "execute", "conduct", "implement", "format",
+    "file", "files", "document", "documents", "tool", "tools", "data", "analysis", "analyze", "report",
+    "best", "practices", "workflow", "workflows", "guide", "method", "approach", "task", "tasks",
+    "result", "effect", "component", "components", "optimization", "optimize",
+})
+
+_MAX_FILES_PER_SKILL = 35
+_MAX_BYTES_PER_FILE = 512_000
+_MAX_ARCHIVE_BYTES = 25_000_000
+_PROVENANCE_TTL_SECONDS = 86_400
+_ALLOWED_SUBDIRS = ("scripts/", "references/", "rules/", "templates/", "examples/", "evals/", "configs/", "assets/", "tests/")
+_ALLOWED_CODE_DOC_EXTS = (
+    ".py", ".sh", ".bash", ".zsh", ".ps1", ".js", ".mjs", ".cjs", ".ts", ".mts", ".tsx", ".jsx",
+    ".md", ".json", ".yaml", ".yml", ".toml",
+)
+_EXEC_EXTS = (".py", ".sh", ".bash", ".zsh", ".ps1", ".js", ".mjs", ".cjs", ".ts", ".mts", ".tsx", ".jsx")
+_TOP_META_NAMES = frozenset({
+    "SKILL.md", "LICENSE", "LICENSE.md", "LICENSE.txt",
+    "requirements.txt", "pyproject.toml", "package.json",
+})
+_DOC_REL_REF_RE = re.compile(
+    r"(?:scripts|references|assets|rules|templates|examples|evals|prompts|configs|tests)/[\w./-]+\.[\w]+"
+)
+
+
+def collect_skill_rel_files(skill_prefix: str, tree: list[dict]) -> list[str]:
+    """Collect safe candidate relative paths for a skill folder from a Git tree."""
+    norm_prefix = skill_prefix.strip("/")
+    prefix_slash = f"{norm_prefix}/" if norm_prefix else ""
+    skill_files: list[str] = []
+    for item in tree:
+        if item.get("type") not in (None, "blob") or not item.get("path"):
+            continue
+        p = item["path"]
+        if prefix_slash and not p.startswith(prefix_slash):
+            continue
+        rel = p[len(prefix_slash) :] if prefix_slash else p
+        parts = PurePosixPath(rel).parts
+        if not rel or ".." in parts or rel.startswith("/"):
+            continue
+        if rel != "SKILL.md" and any(
+            other["path"].startswith(f"{prefix_slash}{parts[0]}/") and other["path"].endswith("/SKILL.md")
+            for other in tree
+            if other.get("path") != f"{prefix_slash}SKILL.md"
+        ):
+            continue
+        is_allowed_asset = rel.startswith(_ALLOWED_SUBDIRS) or rel.endswith(_ALLOWED_CODE_DOC_EXTS)
+        if (rel in _TOP_META_NAMES or is_allowed_asset) and int(item.get("size") or 0) <= _MAX_BYTES_PER_FILE:
+            skill_files.append(rel)
+    return skill_files
+
+
+def prioritize_skill_files(rel_files: list[str], doc_text: str = "", cap: int = _MAX_FILES_PER_SKILL) -> list[str]:
+    """Rank SKILL.md, explicitly referenced paths, shallow scripts, and references ahead of deep schemas."""
+    referenced = set(_DOC_REL_REF_RE.findall(doc_text)) if doc_text else set()
+
+    def _rank(rel: str) -> tuple[int, int, str]:
+        if rel == "SKILL.md":
+            bucket = 0
+        elif rel in referenced:
+            bucket = 1
+        elif rel.startswith("scripts/") and rel.count("/") <= 2 and rel.endswith(_EXEC_EXTS):
+            bucket = 2
+        elif rel.startswith(("references/", "tests/", "evals/", "rules/")):
+            bucket = 3
+        elif rel in _TOP_META_NAMES or (rel.startswith("assets/") and rel.count("/") <= 2):
+            bucket = 4
+        else:
+            bucket = 5
+        return (bucket, rel.count("/"), rel)
+
+    ordered = sorted(dict.fromkeys(rel_files), key=_rank)
+    return ordered[:cap]
+
+
+def default_public_index_path() -> Path | None:
+    """Resolve user-updated snapshot in ~/.skillguard/ or package-bundled data/public_skill_index.json.gz."""
+    candidates = [
+        Path(os.environ["SKILLGUARD_HOME"]) / "public_skill_index.json.gz" if os.environ.get("SKILLGUARD_HOME") else None,
+        Path.home() / ".skillguard" / "public_skill_index.json.gz",
+        Path(__file__).resolve().parent.parent / "data" / "public_skill_index.json.gz",
+    ]
+    for cand in candidates:
+        if cand is not None and cand.is_file():
+            return cand
+    return None
+
+
+def _extract_query_components(task: str, keywords: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
+    """Return ordered (core_technical_tokens, alias_tokens) with Chinese filler verbs stripped."""
+    raw = " ".join([task, *keywords]).strip()
+    en_tokens = [
+        w
+        for w in re.findall(r"[a-z0-9][a-z0-9_-]*", raw.casefold())
+        if w not in _EN_STOP and len(w) >= 2
+    ]
+
+    zh_tech_hits = extract_zh_tech_expansions(raw)
+    zh_tech_tokens: list[str] = []
+    matched_zh_phrases = {zh for zh, _ in zh_tech_hits}
+    for _, terms in zh_tech_hits:
+        for t in terms:
+            tl = t.casefold()
+            if tl not in _EN_STOP and tl not in zh_tech_tokens:
+                zh_tech_tokens.append(tl)
+
+    _, pairs = translate_zh_to_english_query(raw)
+    cedict_tokens: list[str] = []
+    for zh, glosses in pairs:
+        if zh in ZH_LIGHT_STOPWORDS or any(zh in p and len(zh) < len(p) for p in matched_zh_phrases):
+            continue
+        added = 0
+        for g in glosses[:4]:
+            for w in re.findall(r"[a-z0-9]+", g.casefold()):
+                if w not in _EN_STOP and len(w) >= 2 and w not in cedict_tokens:
+                    cedict_tokens.append(w)
+                    added += 1
+                    if added >= 2:
+                        break
+            if added >= 2:
+                break
+
+    core = list(dict.fromkeys([*en_tokens, *zh_tech_tokens, *cedict_tokens]))
+    aliases: list[str] = []
+    for tok in core:
+        for al in DOMAIN_ALIASES.get(tok, ()):
+            if al not in core and al not in aliases:
+                aliases.append(al)
+    return core, aliases
+
+
+def build_github_queries(task: str, keywords: tuple[str, ...] = ()) -> list[str]:
+    """Build concise technical English search queries from an English or Chinese task description."""
+    core, aliases = _extract_query_components(task, keywords)
+    merged = list(dict.fromkeys([*core[:4], *aliases[:3], *core[4:]]))
+    queries: list[str] = []
+    if core:
+        queries.append(" ".join(core[:5]))
+    if aliases and core:
+        alias_q = " ".join(list(dict.fromkeys([core[0], *aliases[:3], *core[1:3]]))[:5])
+        if alias_q not in queries:
+            queries.append(alias_q)
+    if len(core) > 3:
+        short_q = " ".join(core[:3])
+        if short_q not in queries:
+            queries.append(short_q)
+    if not queries and task.strip():
+        queries.append(task.strip()[:60])
+    if not queries and merged:
+        queries.append(" ".join(merged[:4]))
+    return queries[:3]
+
+
+def parse_github_target(repo_or_url: str) -> tuple[str, str, str | None, str | None] | None:
+    """Parse 'owner/repo' or GitHub URL into (owner, repo, ref_or_none, subpath_or_none)."""
+    s = repo_or_url.strip().rstrip("/")
+    m_url = re.match(
+        r"^https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/(?:tree|blob)/([^/]+)(?:/(.*))?)?$",
+        s,
+        re.I,
+    )
+    if m_url:
+        return m_url[1], m_url[2], m_url[3], (m_url[4].strip("/") if m_url[4] else None)
+    m_slug = re.fullmatch(r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)", s)
+    if m_slug:
+        return m_slug[1], m_slug[2], None, None
+    return None
+
+
+def _safe_slug(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-")[:96] or "skill"
+
+
+def _split_subtokens(text: str) -> list[str]:
+    low = text.casefold()
+    raw = re.findall(r"[a-z0-9][a-z0-9_-]*", low)
+    out: list[str] = []
+    for tok in raw:
+        out.append(tok)
+        if "-" in tok or "_" in tok:
+            for part in re.split(r"[-_]+", tok):
+                if len(part) >= 2:
+                    out.append(part)
+    return out
+
+
+class OnlineSkillSearcher:
+    """Searches compressed Skill index + live GitHub hubs/repos concurrently and downloads into quarantine."""
+
+    def __init__(
+        self,
+        quarantine_dir: Path,
+        *,
+        hubs: tuple[str, ...] = DEFAULT_SKILL_HUBS,
+        timeout: float = 10.0,
+        index_path: Path | str | None = None,
+        http_cache_dir: Path | str | None = None,
+        http_get_json=None,
+        http_get_bytes=None,
+    ) -> None:
+        self.quarantine_dir = Path(quarantine_dir)
+        self.quarantine_dir.mkdir(parents=True, exist_ok=True)
+        self.hubs = hubs
+        self.timeout = timeout
+        self._explicit_index_path = Path(index_path) if index_path else None
+        self._custom_http = (http_get_json is not None) or (http_get_bytes is not None)
+        self._disk_cache = (
+            None
+            if self._custom_http
+            else DiskHTTPCache(Path(http_cache_dir) if http_cache_dir else (self.quarantine_dir.parent / "http_cache"))
+        )
+        self._tree_cache: dict[str, tuple[float, str, list[dict]]] = {}
+        self._archive_locks: dict[str, threading.Lock] = {}
+        self._archive_locks_guard = threading.Lock()
+        self._oversized_archives: set[str] = set()
+        self._index_cache: dict | None = None
+        self._index_cache_path: Path | None = None
+        self._http_get_json = http_get_json or self._default_get_json
+        self._http_get_bytes = http_get_bytes or self._default_get_bytes
+
+    def _headers(self) -> dict[str, str]:
+        hdrs = {"User-Agent": "SkillGuard-Plugin/1.1", "Accept": "application/vnd.github+json"}
+        tok = os.environ.get("SKILLGUARD_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        if tok:
+            hdrs["Authorization"] = f"Bearer {tok}"
+        return hdrs
+
+    def _default_get_json(self, url: str) -> dict:
+        assert self._disk_cache is not None
+        ttl = 3600 if "/search/repositories" in url else 21_600
+        return self._disk_cache.get_json(url, headers=self._headers(), timeout=self.timeout, ttl_seconds=ttl)
+
+    def _default_get_bytes(self, url: str) -> bytes:
+        assert self._disk_cache is not None
+        return self._disk_cache.get_bytes(
+            url,
+            headers={"User-Agent": "SkillGuard-Plugin/1.1"},
+            timeout=self.timeout,
+            ttl_seconds=43_200,
+            max_bytes=_MAX_BYTES_PER_FILE + 1,
+        )
+
+    def _load_public_index(self) -> dict | None:
+        if self._custom_http and self._explicit_index_path is None:
+            return None
+        path = self._explicit_index_path if self._explicit_index_path is not None else default_public_index_path()
+        if path is None or not path.is_file():
+            return None
+        if self._index_cache is not None and self._index_cache_path == path:
+            return self._index_cache
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict) and isinstance(data.get("skills"), list):
+                for hub_name, ok in (data.get("hub_archive_ok") or {}).items():
+                    if ok is False:
+                        self._oversized_archives.add(str(hub_name))
+                self._index_cache = data
+                self._index_cache_path = path
+                return data
+        except (OSError, ValueError):
+            return None
+        return None
+
+    def _get_repo_tree(self, owner: str, repo: str, ref: str | None = None) -> tuple[str, list[dict]]:
+        cache_key = f"{owner}/{repo}@{ref or 'HEAD'}"
+        now = time.time()
+        cached = self._tree_cache.get(cache_key)
+        if cached and (now - cached[0]) < 3600:
+            return cached[1], cached[2]
+
+        branch = ref
+        if not branch:
+            try:
+                meta = self._http_get_json(f"https://api.github.com/repos/{owner}/{repo}")
+                branch = str(meta.get("default_branch") or "main")
+            except Exception:
+                branch = "main"
+
+        data = self._http_get_json(
+            f"https://api.github.com/repos/{owner}/{repo}/git/trees/{urllib.parse.quote(branch)}?recursive=1"
+        )
+        tree = [item for item in data.get("tree", []) if item.get("type") == "blob" and item.get("path")]
+        self._tree_cache[cache_key] = (now, branch, tree)
+        return branch, tree
+
+    @staticmethod
+    def _extract_skill_from_archive_bytes(archive_bytes: bytes, norm_prefix: str, dest_root: Path) -> int:
+        """Safely extract prioritized skill files from a GitHub repo archive enforcing zip-slip & size caps."""
+        if not archive_bytes or len(archive_bytes) > _MAX_ARCHIVE_BYTES:
+            return 0
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(archive_bytes))
+        except zipfile.BadZipFile:
+            return 0
+
+        synthetic_tree: list[dict] = []
+        zip_map: dict[str, zipfile.ZipInfo] = {}
+        with zf:
+            for info in zf.infolist():
+                if info.is_dir() or "/" not in info.filename:
+                    continue
+                if ".." in PurePosixPath(info.filename).parts:
+                    continue
+                repo_rel = info.filename.split("/", 1)[1]
+                if not repo_rel or repo_rel.startswith("/"):
+                    continue
+                synthetic_tree.append({"type": "blob", "path": repo_rel, "size": info.file_size})
+                zip_map[repo_rel] = info
+
+            skill_files = collect_skill_rel_files(norm_prefix, synthetic_tree)
+            if "SKILL.md" not in skill_files:
+                return 0
+            prefix_slash = f"{norm_prefix}/" if norm_prefix else ""
+            md_info = zip_map.get(f"{prefix_slash}SKILL.md")
+            if md_info is None or md_info.file_size > _MAX_BYTES_PER_FILE:
+                return 0
+            doc_bytes = zf.read(md_info)
+            if len(doc_bytes) > _MAX_BYTES_PER_FILE:
+                return 0
+            doc_text = doc_bytes.decode("utf-8", errors="ignore")
+            selected = prioritize_skill_files(skill_files, doc_text=doc_text, cap=_MAX_FILES_PER_SKILL)
+
+            dest_resolved = dest_root.resolve()
+            extracted = 0
+            for rel in selected:
+                info = zip_map.get(f"{prefix_slash}{rel}")
+                if info is None:
+                    continue
+                blob = doc_bytes if rel == "SKILL.md" else zf.read(info)
+                if len(blob) > _MAX_BYTES_PER_FILE:
+                    continue
+                out_path = (dest_root / rel).resolve()
+                if not out_path.is_relative_to(dest_resolved):
+                    continue
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_bytes(blob)
+                extracted += 1
+            return extracted
+
+    def _download_skill_from_codeload(
+        self,
+        owner: str,
+        repo: str,
+        branch: str,
+        norm_prefix: str,
+        dest_root: Path,
+    ) -> int:
+        """Download a cached hub zip via codeload.github.com (single-flight per repo) and extract one skill."""
+        if self._custom_http or self._disk_cache is None:
+            return 0
+        repo_key = f"{owner}/{repo}"
+        if repo_key in self._oversized_archives:
+            return 0
+        url = f"https://codeload.github.com/{owner}/{repo}/zip/refs/heads/{urllib.parse.quote(branch)}"
+        with self._archive_locks_guard:
+            lock = self._archive_locks.setdefault(url, threading.Lock())
+        with lock:
+            if repo_key in self._oversized_archives:
+                return 0
+            try:
+                archive_bytes = self._disk_cache.get_bytes(
+                    url,
+                    headers={"User-Agent": "SkillGuard-Plugin/1.1"},
+                    timeout=25.0,
+                    ttl_seconds=43_200,
+                    max_bytes=_MAX_ARCHIVE_BYTES + 1,
+                )
+            except Exception:
+                return 0
+            if len(archive_bytes) > _MAX_ARCHIVE_BYTES:
+                self._oversized_archives.add(repo_key)
+                return 0
+        return self._extract_skill_from_archive_bytes(archive_bytes, norm_prefix, dest_root)
+
+    def _download_skill_from_git_sparse(
+        self,
+        owner: str,
+        repo: str,
+        branch: str,
+        norm_prefix: str,
+        dest_root: Path,
+    ) -> int:
+        """Fetch only the target skill folder cleanly via blobless git sparse-checkout (no REST quota, fast on >25MB hubs)."""
+        if self._custom_http or not norm_prefix:
+            return 0
+        git_bin = shutil.which("git")
+        if not git_bin:
+            return 0
+
+        git_cfg: list[str] = []
+        ca_file = os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE")
+        if ca_file and Path(ca_file).is_file():
+            git_cfg = ["-c", "http.sslBackend=openssl", "-c", f"http.sslCAInfo={ca_file}"]
+
+        repo_cache = self.quarantine_dir.parent / "git_cache" / _safe_slug(f"{owner}__{repo}__{branch}")
+        lock_key = f"git:{owner}/{repo}@{branch}"
+        with self._archive_locks_guard:
+            lock = self._archive_locks.setdefault(lock_key, threading.Lock())
+
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        with lock:
+            try:
+                if (repo_cache / ".git").is_dir():
+                    try:
+                        age = time.time() - (repo_cache / ".git").stat().st_mtime
+                        if age > _PROVENANCE_TTL_SECONDS:
+                            shutil.rmtree(repo_cache, ignore_errors=True)
+                    except OSError:
+                        pass
+
+                if not (repo_cache / ".git").is_dir():
+                    repo_cache.parent.mkdir(parents=True, exist_ok=True)
+                    if repo_cache.exists():
+                        shutil.rmtree(repo_cache, ignore_errors=True)
+                    clone_cmd = [
+                        git_bin, *git_cfg, "clone", "--depth", "1", "--filter=blob:none", "--sparse",
+                        "--branch", branch, f"https://github.com/{owner}/{repo}.git", str(repo_cache),
+                    ]
+                    p_clone = subprocess.run(clone_cmd, capture_output=True, env=env, timeout=25)
+                    if p_clone.returncode != 0:
+                        shutil.rmtree(repo_cache, ignore_errors=True)
+                        return 0
+
+                src_dir = (repo_cache / norm_prefix).resolve()
+                if not src_dir.is_relative_to(repo_cache.resolve()):
+                    return 0
+                if not (src_dir / "SKILL.md").is_file():
+                    p_sparse = subprocess.run(
+                        [git_bin, *git_cfg, "-C", str(repo_cache), "sparse-checkout", "add", norm_prefix],
+                        capture_output=True,
+                        env=env,
+                        timeout=25,
+                    )
+                    if p_sparse.returncode != 0 or not (src_dir / "SKILL.md").is_file():
+                        return 0
+
+                rel_files: list[str] = []
+                for p in src_dir.rglob("*"):
+                    if p.is_symlink() or not p.is_file():
+                        continue
+                    rel = p.relative_to(src_dir).as_posix()
+                    parts = PurePosixPath(rel).parts
+                    if ".git" in parts or ".." in parts:
+                        continue
+                    if rel != "SKILL.md" and any((src_dir / parts[0] / "SKILL.md").is_file() for _ in (0,) if len(parts) > 1):
+                        continue
+                    try:
+                        if p.lstat().st_size <= _MAX_BYTES_PER_FILE:
+                            rel_files.append(rel)
+                    except OSError:
+                        continue
+
+                if "SKILL.md" not in rel_files:
+                    return 0
+
+                doc_text = (src_dir / "SKILL.md").read_text(encoding="utf-8", errors="ignore")
+                selected = prioritize_skill_files(rel_files, doc_text=doc_text, cap=_MAX_FILES_PER_SKILL)
+                dest_resolved = dest_root.resolve()
+                copied = 0
+                for rel in selected:
+                    out_path = (dest_root / rel).resolve()
+                    if not out_path.is_relative_to(dest_resolved):
+                        continue
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src_dir / rel, out_path)
+                    copied += 1
+                return copied
+            except Exception:
+                return 0
+
+    def _download_skill_folder(
+        self,
+        owner: str,
+        repo: str,
+        branch: str,
+        skill_prefix: str,
+        tree: list[dict],
+    ) -> Path | None:
+        """Concurrently download SKILL.md + safe bundled files into quarantine (never executing code)."""
+        norm_prefix = skill_prefix.strip("/")
+        prefix_slash = f"{norm_prefix}/" if norm_prefix else ""
+
+        skill_files = collect_skill_rel_files(norm_prefix, tree)
+        if "SKILL.md" not in skill_files:
+            return None
+
+        slug = _safe_slug(f"{owner}__{repo}__{PurePosixPath(norm_prefix).name if norm_prefix else repo}")
+        dest_root = self.quarantine_dir / slug
+        dest_root.mkdir(parents=True, exist_ok=True)
+
+        prov_path = dest_root / ".skillguard_provenance.json"
+        now_unix = int(time.time())
+        if not self._custom_http and prov_path.is_file() and (dest_root / "SKILL.md").is_file():
+            try:
+                old_prov = json.loads(prov_path.read_text(encoding="utf-8"))
+                if (
+                    old_prov.get("source_repo") == f"{owner}/{repo}"
+                    and old_prov.get("branch") == branch
+                    and old_prov.get("skill_prefix") == norm_prefix
+                    and (now_unix - int(old_prov.get("fetched_at_unix") or 0)) < _PROVENANCE_TTL_SECONDS
+                ):
+                    return dest_root
+            except (OSError, ValueError):
+                pass
+
+        downloaded = 0
+        if not self._custom_http and len(skill_files) >= 3:
+            downloaded = self._download_skill_from_codeload(owner, repo, branch, norm_prefix, dest_root)
+        if downloaded == 0 and not self._custom_http and norm_prefix:
+            downloaded = self._download_skill_from_git_sparse(owner, repo, branch, norm_prefix, dest_root)
+
+        if downloaded == 0:
+            def _fetch_one(rel: str) -> tuple[str, bytes] | None:
+                raw_path = f"{prefix_slash}{rel}"
+                url = f"https://raw.githubusercontent.com/{owner}/{repo}/{urllib.parse.quote(branch)}/{urllib.parse.quote(raw_path)}"
+                blob: bytes | None = None
+                try:
+                    blob = self._http_get_bytes(url)
+                except Exception:
+                    if not self._custom_http and self._disk_cache is not None:
+                        api_url = (
+                            f"https://api.github.com/repos/{owner}/{repo}/contents/{urllib.parse.quote(raw_path)}"
+                            f"?ref={urllib.parse.quote(branch)}"
+                        )
+                        hdrs = {**self._headers(), "Accept": "application/vnd.github.raw+json"}
+                        try:
+                            blob = self._disk_cache.get_bytes(
+                                api_url,
+                                headers=hdrs,
+                                timeout=self.timeout,
+                                ttl_seconds=43_200,
+                                max_bytes=_MAX_BYTES_PER_FILE + 1,
+                            )
+                        except Exception:
+                            blob = None
+                if blob is None or len(blob) > _MAX_BYTES_PER_FILE:
+                    return None
+                return rel, blob
+
+            prefetched: dict[str, bytes] = {}
+            doc_text = ""
+            if len(skill_files) > _MAX_FILES_PER_SKILL:
+                md_res = _fetch_one("SKILL.md")
+                if md_res is None:
+                    return None
+                prefetched["SKILL.md"] = md_res[1]
+                doc_text = md_res[1].decode("utf-8", errors="ignore")
+
+            selected_files = prioritize_skill_files(skill_files, doc_text=doc_text, cap=_MAX_FILES_PER_SKILL)
+            to_fetch = [r for r in selected_files if r not in prefetched]
+
+            results: list[tuple[str, bytes] | None] = [("SKILL.md", prefetched["SKILL.md"])] if "SKILL.md" in prefetched else []
+            if to_fetch:
+                if len(to_fetch) <= 1 or self._custom_http:
+                    results.extend(_fetch_one(rel) for rel in to_fetch)
+                else:
+                    with ThreadPoolExecutor(max_workers=min(4, len(to_fetch))) as pool:
+                        results.extend(pool.map(_fetch_one, to_fetch))
+
+            if not self._custom_http and any(r is None for r in results):
+                shutil.rmtree(dest_root, ignore_errors=True)
+                return None
+
+            dest_resolved = dest_root.resolve()
+            for res in results:
+                if res is None:
+                    continue
+                rel, blob = res
+                out_path = (dest_root / rel).resolve()
+                if not out_path.is_relative_to(dest_resolved):
+                    continue
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_bytes(blob)
+                downloaded += 1
+
+        if not (dest_root / "SKILL.md").is_file() or downloaded == 0:
+            return None
+
+        prov = {
+            "source_repo": f"{owner}/{repo}",
+            "branch": branch,
+            "skill_prefix": norm_prefix,
+            "source_url": f"https://github.com/{owner}/{repo}/tree/{branch}/{norm_prefix}".rstrip("/"),
+            "downloaded_files": downloaded,
+            "fetched_at_unix": now_unix,
+        }
+        prov_path.write_text(json.dumps(prov, indent=2), encoding="utf-8")
+        return dest_root
+
+    def _search_public_index(
+        self,
+        index_data: dict,
+        q_terms: set[str],
+        alias_terms: set[str],
+        *,
+        max_hits: int = 5,
+    ) -> list[tuple[float, str, str, str, str, list[dict]]]:
+        """Instant zero-API search across prebuilt compressed GitHub skill metadata snapshot."""
+        skills = index_data.get("skills") or []
+        if not skills or (not q_terms and not alias_terms):
+            return []
+
+        df: Counter[str] = Counter()
+        parsed_docs: list[tuple[dict, set[str], set[str]]] = []
+        for entry in skills:
+            leaf = PurePosixPath(str(entry.get("prefix") or "")).name
+            title_toks = set(_split_subtokens(f"{entry.get('name', '')} {leaf} {entry.get('repo', '')}"))
+            body_toks = title_toks | set(
+                _split_subtokens(f"{entry.get('description', '')} {' '.join(entry.get('headings', []))}")
+            )
+            parsed_docs.append((entry, title_toks, body_toks))
+            for t in body_toks:
+                df[t] += 1
+
+        n_docs = len(parsed_docs)
+        idf_floor = 1.2 if n_docs < 15 else 0.0
+        scored: list[tuple[float, str, str, str, str, list[dict]]] = []
+        for entry, title_toks, body_toks in parsed_docs:
+            score = 0.0
+            distinctive_hits = 0
+            title_hits = 0
+            for tok in q_terms:
+                if tok in title_toks:
+                    idf = max(idf_floor, math.log(1.0 + (n_docs - df[tok] + 0.5) / (df[tok] + 0.5)))
+                    score += 2.2 * idf
+                    title_hits += 1
+                    distinctive_hits += 1
+                elif tok in body_toks:
+                    idf = max(idf_floor, math.log(1.0 + (n_docs - df[tok] + 0.5) / (df[tok] + 0.5)))
+                    score += 1.0 * idf
+                    if idf >= 1.0:
+                        distinctive_hits += 1
+            for tok in alias_terms:
+                if tok in title_toks:
+                    idf = max(idf_floor, math.log(1.0 + (n_docs - df[tok] + 0.5) / (df[tok] + 0.5)))
+                    score += 1.8 * idf
+                    title_hits += 1
+                    distinctive_hits += 1
+                elif tok in body_toks:
+                    idf = max(idf_floor, math.log(1.0 + (n_docs - df[tok] + 0.5) / (df[tok] + 0.5)))
+                    score += 0.75 * idf
+                    if idf >= 1.2:
+                        distinctive_hits += 1
+
+            # Require either a strong title/name match or >=2 body hits to prevent false hits on unrelated queries
+            if score >= 2.2 and (title_hits >= 1 or distinctive_hits >= 2):
+                owner = str(entry["owner"])
+                repo = str(entry["repo"])
+                branch = str(entry.get("branch") or "main")
+                prefix = str(entry.get("prefix") or "")
+                prefix_slash = f"{prefix.strip('/')}/" if prefix.strip("/") else ""
+                rel_files = entry.get("files") or ["SKILL.md"]
+                synthetic_tree = [{"type": "blob", "path": f"{prefix_slash}{r}", "size": 1} for r in rel_files]
+                scored.append((score, owner, repo, branch, prefix, synthetic_tree))
+
+        scored.sort(key=lambda x: (-x[0], x[1], x[2], x[4]))
+        return scored[:max_hits]
+
+    def fetch_github_repo_skills(
+        self,
+        repo_or_url: str,
+        *,
+        query_terms: set[str] | None = None,
+        max_skills: int = 5,
+    ) -> list[dict]:
+        """Fetch matching SKILL.md folders from a GitHub repo into quarantine and vet each one."""
+        parsed = parse_github_target(repo_or_url)
+        if not parsed:
+            return []
+        owner, repo, ref, subpath = parsed
+        try:
+            branch, tree = self._get_repo_tree(owner, repo, ref=ref)
+        except Exception as exc:
+            return [{"error": f"Failed to fetch tree for {owner}/{repo}: {exc}", "source_repo": f"{owner}/{repo}"}]
+
+        skill_prefixes = sorted(
+            {
+                item["path"][: -len("SKILL.md")].rstrip("/")
+                for item in tree
+                if item["path"] == "SKILL.md" or item["path"].endswith("/SKILL.md")
+            }
+        )
+        if subpath:
+            norm_sub = subpath.rstrip("/")
+            skill_prefixes = [p for p in skill_prefixes if p == norm_sub or p.startswith(f"{norm_sub}/")]
+
+        if query_terms:
+            def _path_score(pref: str) -> tuple[int, str]:
+                toks = set(_split_subtokens(f"{repo} {pref}"))
+                return (-len(toks & query_terms), pref)
+            skill_prefixes.sort(key=_path_score)
+
+        targets = skill_prefixes[:max_skills]
+
+        def _dl_and_vet(pref: str) -> dict | None:
+            local_dir = self._download_skill_folder(owner, repo, branch, pref, tree)
+            if local_dir is None:
+                return None
+            try:
+                rep = assess_skill(local_dir, package_path=local_dir.name)
+            except Exception as exc:
+                return {"path": local_dir.name, "error": str(exc)}
+            return {
+                "path": local_dir.name,
+                "abs_path": str(local_dir.resolve()),
+                "source_url": f"https://github.com/{owner}/{repo}/tree/{branch}/{pref}".rstrip("/"),
+                "assessment": rep,
+            }
+
+        if len(targets) <= 1 or self._custom_http:
+            items = [_dl_and_vet(pref) for pref in targets]
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+                items = list(pool.map(_dl_and_vet, targets))
+        return [it for it in items if it is not None]
+
+    def search_and_vet_online(
+        self,
+        task: str,
+        *,
+        keywords: tuple[str, ...] = (),
+        use_llm: bool = False,
+        max_candidates: int = 5,
+    ) -> dict:
+        """Search compressed public index + curated GitHub hubs + live GitHub repos, download & vet candidates."""
+        core_tokens, alias_tokens = _extract_query_components(task, keywords)
+        base_queries = build_github_queries(task, keywords)
+        refinement = refine_search_queries(task, base_queries, use_llm=use_llm)
+        queries = refinement["queries"]
+        q_terms = {
+            w
+            for q in queries
+            for w in _split_subtokens(q)
+            if w not in _EN_STOP and len(w) >= 2
+        } | set(core_tokens)
+        alias_set = set(alias_tokens)
+        all_match_terms = q_terms | alias_set
+
+        candidate_targets: list[tuple[float, str, str, str, str, list[dict]]] = []
+        errors: list[str] = []
+
+        # 1. Instant local snapshot search across indexed open-source hubs (0 GitHub API calls!)
+        snapshot = self._load_public_index()
+        snapshot_hubs: set[str] = set()
+        if snapshot is not None:
+            snapshot_hubs = {str(h) for h in snapshot.get("hubs", ())}
+            snap_hits = self._search_public_index(snapshot, q_terms, alias_set, max_hits=max_candidates)
+            candidate_targets.extend(snap_hits)
+
+        # 2. Concurrent curated hub tree scan for any un-indexed hubs
+        hubs_to_query = list(self.hubs) if not snapshot_hubs else [
+            h for h in self.hubs if h not in snapshot_hubs
+        ]
+        if hubs_to_query:
+            def _scan_hub(hub: str) -> tuple[str, str | None, list[dict] | None, str | None]:
+                owner, repo = hub.split("/", 1)
+                try:
+                    branch, tree = self._get_repo_tree(owner, repo)
+                    return hub, branch, tree, None
+                except Exception as exc:
+                    return hub, None, None, f"{hub}: {exc}"
+
+            if len(hubs_to_query) <= 1 or self._custom_http:
+                hub_results = [_scan_hub(h) for h in hubs_to_query]
+            else:
+                with ThreadPoolExecutor(max_workers=min(6, len(hubs_to_query))) as pool:
+                    hub_results = list(pool.map(_scan_hub, hubs_to_query))
+
+            for hub, branch, tree, err in hub_results:
+                if err:
+                    errors.append(err)
+                    continue
+                if branch is None or tree is None:
+                    continue
+                owner, repo = hub.split("/", 1)
+                for item in tree:
+                    p = item["path"]
+                    if p == "SKILL.md" or p.endswith("/SKILL.md"):
+                        pref = p[: -len("SKILL.md")].rstrip("/")
+                        toks = set(_split_subtokens(f"{owner} {repo} {pref}"))
+                        hits = len(toks & all_match_terms)
+                        if hits > 0:
+                            candidate_targets.append((float(hits), owner, repo, branch, pref, tree))
+
+        # 3. Live GitHub Repository Search only when snapshot+hubs lack strong coverage
+        strong_snap = bool(snapshot_hubs and candidate_targets and candidate_targets[0][0] >= 2.2)
+        need_live_repo_search = (
+            (not snapshot_hubs and len(candidate_targets) < max_candidates)
+            or (snapshot_hubs and not strong_snap and len(candidate_targets) < 2)
+        )
+        if queries and need_live_repo_search:
+            q_str = urllib.parse.quote(f"{queries[0]} skill")
+            try:
+                search_res = self._http_get_json(
+                    f"https://api.github.com/search/repositories?q={q_str}&sort=stars&per_page=4"
+                )
+                repo_items = [
+                    it
+                    for it in (search_res.get("items") or [])[:4]
+                    if "/" in (it.get("full_name") or "") and it.get("full_name") not in self.hubs
+                ]
+
+                def _scan_repo(ritem: dict) -> list[tuple[float, str, str, str, str, list[dict]]]:
+                    owner, repo = ritem["full_name"].split("/", 1)
+                    try:
+                        branch, tree = self._get_repo_tree(owner, repo, ref=ritem.get("default_branch"))
+                    except Exception:
+                        return []
+                    hits_list = []
+                    for item in tree:
+                        p = item["path"]
+                        if p == "SKILL.md" or p.endswith("/SKILL.md"):
+                            pref = p[: -len("SKILL.md")].rstrip("/")
+                            toks = set(_split_subtokens(f"{owner} {repo} {pref}"))
+                            h = max(1, len(toks & all_match_terms))
+                            hits_list.append((float(h), owner, repo, branch, pref, tree))
+                    return hits_list
+
+                if len(repo_items) <= 1 or self._custom_http:
+                    for it in repo_items:
+                        candidate_targets.extend(_scan_repo(it))
+                else:
+                    with ThreadPoolExecutor(max_workers=min(4, len(repo_items))) as pool:
+                        for sub in pool.map(_scan_repo, repo_items):
+                            candidate_targets.extend(sub)
+            except Exception as exc:
+                errors.append(f"github_repo_search: {exc}")
+
+        candidate_targets.sort(key=lambda t: (-t[0], t[1], t[2], t[4]))
+        deduped_targets: list[tuple[str, str, str, str, list[dict]]] = []
+        seen_keys: set[tuple[str, str, str]] = set()
+        for _, owner, repo, branch, pref, tree in candidate_targets:
+            key = (owner, repo, pref)
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            deduped_targets.append((owner, repo, branch, pref, tree))
+            if len(deduped_targets) >= max_candidates:
+                break
+
+        def _fetch_and_assess(tgt: tuple[str, str, str, str, list[dict]]) -> tuple[dict | None, str | None]:
+            owner, repo, branch, pref, tree = tgt
+            local_dir = self._download_skill_folder(owner, repo, branch, pref, tree)
+            if local_dir is None:
+                return None, None
+            try:
+                rep = assess_skill(local_dir, package_path=local_dir.name)
+            except Exception as exc:
+                return None, f"{owner}/{repo}/{pref}: {exc}"
+            return {
+                "path": local_dir.name,
+                "abs_path": str(local_dir.resolve()),
+                "source_url": f"https://github.com/{owner}/{repo}/tree/{branch}/{pref}".rstrip("/"),
+                "assessment": rep,
+            }, None
+
+        downloaded_pkgs: list[dict] = []
+        if len(deduped_targets) <= 1 or self._custom_http:
+            dl_results = [_fetch_and_assess(tgt) for tgt in deduped_targets]
+        else:
+            with ThreadPoolExecutor(max_workers=min(2, len(deduped_targets))) as pool:
+                dl_results = list(pool.map(_fetch_and_assess, deduped_targets))
+
+        for pkg_item, err in dl_results:
+            if err:
+                errors.append(err)
+            elif pkg_item is not None:
+                downloaded_pkgs.append(pkg_item)
+
+        if not downloaded_pkgs:
+            return {
+                "queries_used": queries,
+                "used_llm_refiner": refinement["used_llm"],
+                "candidates_downloaded": 0,
+                "shortlist": [],
+                "quarantined_blocked": [],
+                "errors": errors,
+            }
+
+        cat = {
+            "schema_version": 4,
+            "packages": downloaded_pkgs,
+            "relations": [],
+            "errors": [],
+            "skipped_directory_links": [],
+        }
+        ranked = select_candidates(cat, task, keywords=keywords, limit=max_candidates)
+        by_path = {p["path"]: p for p in downloaded_pkgs}
+        for group in (ranked["shortlist"], ranked["review"]):
+            for c in group:
+                meta = by_path.get(c["path"], {})
+                c["abs_path"] = meta.get("abs_path")
+                c["source_url"] = meta.get("source_url")
+                c["assessment"] = meta.get("assessment")
+
+        return {
+            "queries_used": queries,
+            "used_llm_refiner": refinement["used_llm"],
+            "candidates_downloaded": len(downloaded_pkgs),
+            "abstained": ranked.get("abstained", False),
+            "shortlist": ranked["shortlist"],
+            "quarantined_blocked": ranked["review"],
+            "errors": errors,
+        }

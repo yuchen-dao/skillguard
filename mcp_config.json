@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "skillguard_engine": {
+      "command": "python",
+      "args": ["-B", "-m", "skillguard.mcp_server"]
+    }
+  }
+}

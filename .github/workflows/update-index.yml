@@ -1,0 +1,35 @@
+name: Update Public Skill Index Snapshot
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-index:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip pyyaml
+      - name: Rebuild compressed public skill index
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -B scripts/build_public_index.py
+      - name: Commit updated snapshot if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet data/public_skill_index.json.gz; then
+            git add data/public_skill_index.json.gz
+            git commit -m "chore(index): refresh compressed public skill snapshot"
+            git push
+          else
+            echo "No snapshot changes."
+          fi
