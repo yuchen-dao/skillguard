@@ -282,6 +282,7 @@ def select_candidates(
             if content_zh_pairs or zh_tech_hits:
                 zh_concept_hits = 0
                 max_zh_hit_idf = 0.0
+                has_zh_tech_match = False
                 for _, terms in zh_tech_hits:
                     t_toks = {
                         part
@@ -291,6 +292,7 @@ def select_candidates(
                     }
                     matched_t = t_toks & lit_set
                     if matched_t:
+                        has_zh_tech_match = True
                         zh_concept_hits += 1
                         for mw in matched_t:
                             max_zh_hit_idf = max(max_zh_hit_idf, _tok_idf(mw))
@@ -316,11 +318,21 @@ def select_candidates(
                             max_zh_hit_idf = max(max_zh_hit_idf, _tok_idf(mw))
                         if zh in lit_set:
                             max_zh_hit_idf = max(max_zh_hit_idf, _tok_idf(zh))
-                if (d_cos < 0.63 and zh_concept_hits == 0) or (
-                    len(content_zh_pairs) >= 5
-                    and zh_concept_hits <= 1
-                    and max_zh_hit_idf < 2.9
-                    and d_cos < 0.64
+                if (
+                    (d_cos < 0.63 and zh_concept_hits == 0)
+                    or (
+                        len(content_zh_pairs) >= 5
+                        and zh_concept_hits <= 1
+                        and max_zh_hit_idf < 2.9
+                        and d_cos < 0.64
+                    )
+                    or (
+                        n_docs <= 15
+                        and zh_concept_hits <= 1
+                        and not spec_en_and_alias
+                        and not has_zh_tech_match
+                        and d_cos < (0.78 if is_native_multi else 0.66)
+                    )
                 ):
                     continue
             else:
@@ -348,7 +360,15 @@ def select_candidates(
         qg = r.get("quality_grade") or grade_intrinsic_quality(r)
         q_tier = qg["tier"]
         q_weight = float(qg["retrieval_weight"])
-        relevance_score = float(score)
+        leaf_raw = pkg["path"].rsplit("/", 1)[-1].rsplit("__", 1)[-1].casefold()
+        leaf_parts = [p for p in re.split(r"[-_]+", leaf_raw) if len(p) >= 2 and p not in _GENERIC_META_TOKENS]
+        specific_q = {t for t in (*literal_q_tokens, *bridge_tokens) if t not in _EN_STOPWORDS and t not in _GENERIC_META_TOKENS}
+        leaf_bonus = 1.0
+        if leaf_raw in specific_q:
+            leaf_bonus = 1.22
+        elif leaf_parts and all(lp in (specific_q | set(alias_tokens)) for lp in leaf_parts):
+            leaf_bonus = 1.15
+        relevance_score = float(score) * leaf_bonus
         final_score = relevance_score * q_weight if (not reasons and q_tier != "D") else relevance_score
         candidates.append({
             "path": pkg["path"],

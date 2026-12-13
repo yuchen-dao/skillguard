@@ -237,32 +237,33 @@ class SkillLibraryManager:
         online = self.searcher.search_and_vet_online(task, keywords=keywords, use_llm=use_llm, max_candidates=5)
         vetted_online: list[dict] = []
         skipped_low_tier: list[dict] = []
-        for cand in online.get("shortlist", []):
-            tier = cand["quality_tier"]
-            if _TIER_ORDER.get(tier, 0) < min_rank:
-                skipped_low_tier.append({
-                    "path": cand["path"],
-                    "source_url": cand.get("source_url"),
-                    "quality_tier": tier,
-                    "demotion_reasons": (cand.get("assessment") or {}).get("quality_grade", {}).get("demotion_reasons", []),
-                })
-                continue
-            brief = build_token_efficient_brief(
-                cand["abs_path"],
-                cand["assessment"],
-                task=task,
-                token_budget=token_budget,
-            )
-            if brief["allowed"]:
-                vetted_online.append({
-                    "path": cand["path"],
-                    "abs_path": cand["abs_path"],
-                    "source_url": cand.get("source_url"),
-                    "quality_tier": tier,
-                    "substance_score": cand["substance_score"],
-                    "score": cand["score"],
-                    "brief": brief,
-                })
+        if not online.get("abstained"):
+            for cand in online.get("shortlist", []):
+                tier = cand["quality_tier"]
+                if _TIER_ORDER.get(tier, 0) < min_rank:
+                    skipped_low_tier.append({
+                        "path": cand["path"],
+                        "source_url": cand.get("source_url"),
+                        "quality_tier": tier,
+                        "demotion_reasons": (cand.get("assessment") or {}).get("quality_grade", {}).get("demotion_reasons", []),
+                    })
+                    continue
+                brief = build_token_efficient_brief(
+                    cand["abs_path"],
+                    cand["assessment"],
+                    task=task,
+                    token_budget=token_budget,
+                )
+                if brief["allowed"]:
+                    vetted_online.append({
+                        "path": cand["path"],
+                        "abs_path": cand["abs_path"],
+                        "source_url": cand.get("source_url"),
+                        "quality_tier": tier,
+                        "substance_score": cand["substance_score"],
+                        "score": cand["score"],
+                        "brief": brief,
+                    })
 
         blocked = [
             {

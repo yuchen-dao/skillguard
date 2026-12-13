@@ -45,9 +45,26 @@ _EN_STOP = frozenset({
     "my", "your", "our", "this", "that", "use", "using", "used", "build", "make", "create", "help",
     "need", "want", "please", "skill", "skills", "agent", "agents", "generate", "produce", "edit",
     "compile", "employ", "proceed", "progress", "perform", "execute", "conduct", "implement", "format",
+    "read", "write", "compute", "calculate", "manipulate", "convert", "parse", "fetch", "load", "save",
+    "open", "close", "list", "show", "get", "set", "find", "update", "delete", "remove", "add",
+    "install", "configure", "deploy", "handle", "process", "extract", "plan", "integrate", "examine",
+    "inspect", "detailed", "weekend", "days", "day", "step", "steps",
     "file", "files", "document", "documents", "tool", "tools", "data", "analysis", "analyze", "report",
     "best", "practices", "workflow", "workflows", "guide", "method", "approach", "task", "tasks",
     "result", "effect", "component", "components", "optimization", "optimize",
+})
+
+_GENERIC_TECH_TERMS = frozenset({
+    "deployment", "deploy", "deployed", "storage", "automation", "testing", "functions", "function",
+    "policies", "policy", "creation", "programmatic", "chart", "charts", "debugging", "debug",
+    "integration", "integrate", "webhook", "webhooks", "server", "servers", "client", "clients",
+    "performance", "pipeline", "pipelines", "app", "apps", "web", "cloud", "api", "sdk", "cli",
+    "code", "script", "scripts", "compute", "workloads", "workload", "image", "images", "video",
+    "audio", "text", "model", "models", "database", "db", "query", "search", "build", "run",
+    "check", "test", "dev", "ops", "infra", "config", "setup", "guide", "end-to-end", "end",
+})
+_SECONDARY_FRAMEWORK_TERMS = frozenset({
+    "react", "python", "typescript", "javascript", "node", "nodejs", "js", "ts", "yaml", "json", "sql", "postgres", "postgresql",
 })
 
 _MAX_FILES_PER_SKILL = 35
@@ -130,6 +147,17 @@ def default_public_index_path() -> Path | None:
         if cand is not None and cand.is_file():
             return cand
     return None
+
+
+def _prefix_priority(prefix: str) -> tuple[int, str]:
+    p = prefix.strip("/")
+    if "/legacy/" in f"/{p}/":
+        return (3, p)
+    if p.startswith("skills/") or "/skills/" in f"/{p}/":
+        return (0, p)
+    if ".claude/" in f"/{p}/" or "mcp-skills/review/" in p:
+        return (2, p)
+    return (1, p)
 
 
 def _extract_query_components(task: str, keywords: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
@@ -463,7 +491,7 @@ class OnlineSkillSearcher:
                         git_bin, *git_cfg, "clone", "--depth", "1", "--filter=blob:none", "--sparse",
                         "--branch", branch, f"https://github.com/{owner}/{repo}.git", str(repo_cache),
                     ]
-                    p_clone = subprocess.run(clone_cmd, capture_output=True, env=env, timeout=25)
+                    p_clone = subprocess.run(clone_cmd, capture_output=True, env=env, timeout=45)
                     if p_clone.returncode != 0:
                         shutil.rmtree(repo_cache, ignore_errors=True)
                         return 0
@@ -476,7 +504,7 @@ class OnlineSkillSearcher:
                         [git_bin, *git_cfg, "-C", str(repo_cache), "sparse-checkout", "add", norm_prefix],
                         capture_output=True,
                         env=env,
-                        timeout=25,
+                        timeout=45,
                     )
                     if p_sparse.returncode != 0 or not (src_dir / "SKILL.md").is_file():
                         return 0
@@ -634,12 +662,64 @@ class OnlineSkillSearcher:
         prov_path.write_text(json.dumps(prov, indent=2), encoding="utf-8")
         return dest_root
 
+    def _scan_repo_skills_zero_quota(
+        self,
+        owner: str,
+        repo: str,
+        ref: str | None = None,
+        *,
+        fallback_api: bool = True,
+    ) -> tuple[str, list[dict]]:
+        """Scan a GitHub repo for SKILL.md files via codeload zip (0 REST core quota), falling back to API tree."""
+        if self._custom_http or self._disk_cache is None:
+            return self._get_repo_tree(owner, repo, ref=ref)
+        repo_key = f"{owner}/{repo}"
+        if repo_key in self._oversized_archives:
+            return self._get_repo_tree(owner, repo, ref=ref) if fallback_api else (ref or "main", [])
+
+        candidates = [ref] if ref else ["main", "master"]
+        for cand_branch in dict.fromkeys(b for b in candidates if b):
+            url = f"https://codeload.github.com/{owner}/{repo}/zip/refs/heads/{urllib.parse.quote(cand_branch)}"
+            with self._archive_locks_guard:
+                lock = self._archive_locks.setdefault(url, threading.Lock())
+            with lock:
+                try:
+                    archive_bytes = self._disk_cache.get_bytes(
+                        url,
+                        headers={"User-Agent": "SkillGuard-Plugin/1.2"},
+                        timeout=15.0,
+                        ttl_seconds=43_200,
+                        max_bytes=_MAX_ARCHIVE_BYTES + 1,
+                    )
+                except Exception:
+                    continue
+            if len(archive_bytes) > _MAX_ARCHIVE_BYTES:
+                self._oversized_archives.add(repo_key)
+                return self._get_repo_tree(owner, repo, ref=cand_branch) if fallback_api else (cand_branch, [])
+            try:
+                tree: list[dict] = []
+                with zipfile.ZipFile(io.BytesIO(archive_bytes)) as zf:
+                    for info in zf.infolist():
+                        if info.is_dir() or "/" not in info.filename:
+                            continue
+                        if ".." in PurePosixPath(info.filename).parts:
+                            continue
+                        rel_repo = info.filename.split("/", 1)[1]
+                        if rel_repo and not rel_repo.startswith("/"):
+                            tree.append({"type": "blob", "path": rel_repo, "size": info.file_size})
+                return cand_branch, tree
+            except zipfile.BadZipFile:
+                continue
+        return self._get_repo_tree(owner, repo, ref=ref) if fallback_api else (ref or "main", [])
+
     def _search_public_index(
         self,
         index_data: dict,
         q_terms: set[str],
         alias_terms: set[str],
         *,
+        anchor_terms: set[str] | None = None,
+        primary_anchors: list[str] | None = None,
         max_hits: int = 5,
     ) -> list[tuple[float, str, str, str, str, list[dict]]]:
         """Instant zero-API search across prebuilt compressed GitHub skill metadata snapshot."""
@@ -647,27 +727,60 @@ class OnlineSkillSearcher:
         if not skills or (not q_terms and not alias_terms):
             return []
 
+        deduped_entries: list[dict] = []
+        seen_names: set[tuple[str, str, str]] = set()
+        for entry in sorted(
+            skills,
+            key=lambda e: (e.get("owner", ""), e.get("repo", ""), _prefix_priority(str(e.get("prefix") or ""))),
+        ):
+            name_key = (
+                str(entry.get("owner", "")).casefold(),
+                str(entry.get("repo", "")).casefold(),
+                str(entry.get("name", "") or PurePosixPath(str(entry.get("prefix") or "")).name).casefold(),
+            )
+            if name_key in seen_names:
+                continue
+            seen_names.add(name_key)
+            deduped_entries.append(entry)
+
         df: Counter[str] = Counter()
-        parsed_docs: list[tuple[dict, set[str], set[str]]] = []
-        for entry in skills:
+        parsed_docs: list[tuple[dict, set[str], set[str], set[str]]] = []
+        for entry in deduped_entries:
             leaf = PurePosixPath(str(entry.get("prefix") or "")).name
+            name_raw = str(entry.get("name") or leaf).casefold()
+            exact_keys = {k for k in (name_raw, leaf.casefold()) if k}
             title_toks = set(_split_subtokens(f"{entry.get('name', '')} {leaf} {entry.get('repo', '')}"))
             body_toks = title_toks | set(
                 _split_subtokens(f"{entry.get('description', '')} {' '.join(entry.get('headings', []))}")
             )
-            parsed_docs.append((entry, title_toks, body_toks))
+            parsed_docs.append((entry, exact_keys, title_toks, body_toks))
             for t in body_toks:
                 df[t] += 1
 
         n_docs = len(parsed_docs)
         idf_floor = 1.2 if n_docs < 15 else 0.0
+        eff_anchors = set(anchor_terms) if anchor_terms else set()
+        if primary_anchors:
+            eff_anchors |= set(primary_anchors)
+
         scored: list[tuple[float, str, str, str, str, list[dict]]] = []
-        for entry, title_toks, body_toks in parsed_docs:
+        for entry, exact_keys, title_toks, body_toks in parsed_docs:
+            if eff_anchors and not ((body_toks & eff_anchors) or any(al in body_toks for al in alias_terms if al in eff_anchors)):
+                # Enforce anchor specificity when specific non-generic nouns exist (avoids "deployment" matching SageMaker for K8s)
+                if not (body_toks & alias_terms and any(t in eff_anchors for t in q_terms)):
+                    continue
+
             score = 0.0
             distinctive_hits = 0
             title_hits = 0
+            anchor_hits = len(body_toks & eff_anchors)
             for tok in q_terms:
-                if tok in title_toks:
+                if tok in exact_keys:
+                    idf = max(idf_floor, math.log(1.0 + (n_docs - df[tok] + 0.5) / (df[tok] + 0.5)))
+                    score += 4.0 * idf
+                    title_hits += 1
+                    distinctive_hits += 1
+                elif tok in title_toks:
                     idf = max(idf_floor, math.log(1.0 + (n_docs - df[tok] + 0.5) / (df[tok] + 0.5)))
                     score += 2.2 * idf
                     title_hits += 1
@@ -689,8 +802,12 @@ class OnlineSkillSearcher:
                     if idf >= 1.2:
                         distinctive_hits += 1
 
-            # Require either a strong title/name match or >=2 body hits to prevent false hits on unrelated queries
-            if score >= 2.2 and (title_hits >= 1 or distinctive_hits >= 2):
+            # Bonus if leading primary anchor explicitly matches title/body
+            if primary_anchors and primary_anchors[0] in body_toks:
+                score += 2.5
+                anchor_hits += 1
+
+            if score >= 2.2 and (title_hits >= 1 or distinctive_hits >= 2) and (not eff_anchors or anchor_hits >= 1):
                 owner = str(entry["owner"])
                 repo = str(entry["repo"])
                 branch = str(entry.get("branch") or "main")
@@ -700,7 +817,7 @@ class OnlineSkillSearcher:
                 synthetic_tree = [{"type": "blob", "path": f"{prefix_slash}{r}", "size": 1} for r in rel_files]
                 scored.append((score, owner, repo, branch, prefix, synthetic_tree))
 
-        scored.sort(key=lambda x: (-x[0], x[1], x[2], x[4]))
+        scored.sort(key=lambda x: (-x[0], _prefix_priority(x[4]), x[1], x[2]))
         return scored[:max_hits]
 
     def fetch_github_repo_skills(
@@ -783,6 +900,13 @@ class OnlineSkillSearcher:
         alias_set = set(alias_tokens)
         all_match_terms = q_terms | alias_set
 
+        primary_anchors = [
+            t
+            for t in core_tokens
+            if t not in _GENERIC_TECH_TERMS and t not in _SECONDARY_FRAMEWORK_TERMS and len(t) >= 2
+        ]
+        anchor_terms = (q_terms - _GENERIC_TECH_TERMS - _SECONDARY_FRAMEWORK_TERMS) | set(primary_anchors)
+
         candidate_targets: list[tuple[float, str, str, str, str, list[dict]]] = []
         errors: list[str] = []
 
@@ -791,7 +915,14 @@ class OnlineSkillSearcher:
         snapshot_hubs: set[str] = set()
         if snapshot is not None:
             snapshot_hubs = {str(h) for h in snapshot.get("hubs", ())}
-            snap_hits = self._search_public_index(snapshot, q_terms, alias_set, max_hits=max_candidates)
+            snap_hits = self._search_public_index(
+                snapshot,
+                q_terms,
+                alias_set,
+                anchor_terms=anchor_terms,
+                primary_anchors=primary_anchors,
+                max_hits=max_candidates,
+            )
             candidate_targets.extend(snap_hits)
 
         # 2. Concurrent curated hub tree scan for any un-indexed hubs
@@ -802,7 +933,7 @@ class OnlineSkillSearcher:
             def _scan_hub(hub: str) -> tuple[str, str | None, list[dict] | None, str | None]:
                 owner, repo = hub.split("/", 1)
                 try:
-                    branch, tree = self._get_repo_tree(owner, repo)
+                    branch, tree = self._scan_repo_skills_zero_quota(owner, repo)
                     return hub, branch, tree, None
                 except Exception as exc:
                     return hub, None, None, f"{hub}: {exc}"
@@ -826,31 +957,72 @@ class OnlineSkillSearcher:
                         pref = p[: -len("SKILL.md")].rstrip("/")
                         toks = set(_split_subtokens(f"{owner} {repo} {pref}"))
                         hits = len(toks & all_match_terms)
-                        if hits > 0:
+                        if hits > 0 and (not anchor_terms or (toks & anchor_terms)):
                             candidate_targets.append((float(hits), owner, repo, branch, pref, tree))
 
-        # 3. Live GitHub Repository Search only when snapshot+hubs lack strong coverage
-        strong_snap = bool(snapshot_hubs and candidate_targets and candidate_targets[0][0] >= 2.2)
+        # Check whether snapshot hits actually cover the leading primary anchor cleanly
+        snap_by_key: dict[tuple[str, str, str], set[str]] = {}
+        if snapshot is not None:
+            for e in snapshot.get("skills") or []:
+                pref = str(e.get("prefix") or "")
+                meta_txt = f"{e.get('name', '')} {PurePosixPath(pref).name} {e.get('description', '')} {' '.join(e.get('headings', []))}"
+                snap_by_key[(str(e.get("owner", "")), str(e.get("repo", "")), pref)] = set(_split_subtokens(meta_txt))
+
+        top_covers_primary = True
+        if snapshot_hubs and candidate_targets and primary_anchors:
+            t_owner, t_repo, _, t_pref, _ = candidate_targets[0][1:]
+            t_leaf = PurePosixPath(t_pref).name.casefold()
+            top_meta = snap_by_key.get((t_owner, t_repo, t_pref), set())
+            matched_prim = top_meta & set(primary_anchors)
+            if primary_anchors[0] not in top_meta and len(matched_prim) < min(2, len(primary_anchors)) and t_leaf not in primary_anchors:
+                top_covers_primary = False
+
+        # 3. Concise 2-tier Live GitHub Repository Search when snapshot+hubs lack strong/specific coverage
+        strong_snap = bool(snapshot_hubs and candidate_targets and candidate_targets[0][0] >= 2.2 and top_covers_primary)
         need_live_repo_search = (
             (not snapshot_hubs and len(candidate_targets) < max_candidates)
-            or (snapshot_hubs and not strong_snap and len(candidate_targets) < 2)
+            or (snapshot_hubs and not strong_snap)
         )
-        if queries and need_live_repo_search:
-            q_str = urllib.parse.quote(f"{queries[0]} skill")
-            try:
-                search_res = self._http_get_json(
-                    f"https://api.github.com/search/repositories?q={q_str}&sort=stars&per_page=4"
-                )
+
+        def _live_github_search() -> list[tuple[float, str, str, str, str, list[dict]]]:
+            found: list[tuple[float, str, str, str, str, list[dict]]] = []
+            search_terms_src = [t for t in (primary_anchors or [x for x in core_tokens if x not in _EN_STOP]) if not t.isdigit()]
+            live_queries: list[str] = []
+            if search_terms_src:
+                live_queries.append(f"{search_terms_src[0]} agent skills")
+                live_queries.append(f"{search_terms_src[0]} SKILL.md")
+            elif queries:
+                live_queries.append(f"{queries[0]} skill")
+
+            anchor_set = set(primary_anchors)
+            for live_q in live_queries:
+                q_str = urllib.parse.quote(live_q)
+                try:
+                    search_res = self._http_get_json(
+                        f"https://api.github.com/search/repositories?q={q_str}&sort=stars&per_page=4"
+                    )
+                except Exception as exc:
+                    errors.append(f"github_repo_search: {exc}")
+                    break  # Avoid burning extra calls on HTTP 403/429 rate-limit responses
+
                 repo_items = [
                     it
                     for it in (search_res.get("items") or [])[:4]
-                    if "/" in (it.get("full_name") or "") and it.get("full_name") not in self.hubs
+                    if "/" in (it.get("full_name") or "")
+                    and it.get("full_name") not in self.hubs
+                    and int(it.get("size") or 0) <= 60_000
                 ]
 
                 def _scan_repo(ritem: dict) -> list[tuple[float, str, str, str, str, list[dict]]]:
                     owner, repo = ritem["full_name"].split("/", 1)
+                    repo_meta_toks = set(_split_subtokens(f"{owner} {repo} {ritem.get('description') or ''}"))
                     try:
-                        branch, tree = self._get_repo_tree(owner, repo, ref=ritem.get("default_branch"))
+                        branch, tree = self._scan_repo_skills_zero_quota(
+                            owner,
+                            repo,
+                            ref=ritem.get("default_branch"),
+                            fallback_api=self._custom_http,
+                        )
                     except Exception:
                         return []
                     hits_list = []
@@ -858,35 +1030,60 @@ class OnlineSkillSearcher:
                         p = item["path"]
                         if p == "SKILL.md" or p.endswith("/SKILL.md"):
                             pref = p[: -len("SKILL.md")].rstrip("/")
-                            toks = set(_split_subtokens(f"{owner} {repo} {pref}"))
-                            h = max(1, len(toks & all_match_terms))
-                            hits_list.append((float(h), owner, repo, branch, pref, tree))
+                            path_toks = set(_split_subtokens(f"{owner} {repo} {pref}"))
+                            combined = path_toks | repo_meta_toks
+                            if anchor_set and not (combined & anchor_set):
+                                continue
+                            h = len(path_toks & all_match_terms) + 1.5 * len(path_toks & anchor_set) + 0.5 * len(repo_meta_toks & anchor_set)
+                            if h > 0:
+                                hits_list.append((float(h), owner, repo, branch, pref, tree))
                     return hits_list
 
                 if len(repo_items) <= 1 or self._custom_http:
                     for it in repo_items:
-                        candidate_targets.extend(_scan_repo(it))
+                        found.extend(_scan_repo(it))
                 else:
-                    with ThreadPoolExecutor(max_workers=min(4, len(repo_items))) as pool:
+                    with ThreadPoolExecutor(max_workers=min(3, len(repo_items))) as pool:
                         for sub in pool.map(_scan_repo, repo_items):
-                            candidate_targets.extend(sub)
-            except Exception as exc:
-                errors.append(f"github_repo_search: {exc}")
+                            found.extend(sub)
+                # Stop after Tier 1 only if we found an explicit anchor-matched SKILL.md candidate
+                if any(item[0] >= 1.5 for item in found):
+                    break
+            return found
 
-        candidate_targets.sort(key=lambda t: (-t[0], t[1], t[2], t[4]))
-        deduped_targets: list[tuple[str, str, str, str, list[dict]]] = []
-        seen_keys: set[tuple[str, str, str]] = set()
-        for _, owner, repo, branch, pref, tree in candidate_targets:
-            key = (owner, repo, pref)
-            if key in seen_keys:
-                continue
-            seen_keys.add(key)
-            deduped_targets.append((owner, repo, branch, pref, tree))
-            if len(deduped_targets) >= max_candidates:
-                break
+        if queries and need_live_repo_search:
+            live_hits = _live_github_search()
+            if live_hits and not strong_snap and primary_anchors:
+                # Filter out un-anchored snapshot hits so high snapshot IDF never starves live anchor-matched repos
+                candidate_targets = [
+                    t
+                    for t in candidate_targets
+                    if primary_anchors[0] in snap_by_key.get((t[1], t[2], t[4]), set())
+                ]
+            candidate_targets.extend(live_hits)
 
-        def _fetch_and_assess(tgt: tuple[str, str, str, str, list[dict]]) -> tuple[dict | None, str | None]:
-            owner, repo, branch, pref, tree = tgt
+        def _dedupe_and_rank(raw_targets: list[tuple[float, str, str, str, str, list[dict]]]) -> list[tuple[float, str, str, str, str, list[dict]]]:
+            ordered = sorted(raw_targets, key=lambda t: (-t[0], _prefix_priority(t[4]), t[1], t[2]))
+            deduped: list[tuple[float, str, str, str, str, list[dict]]] = []
+            seen_keys: set[tuple[str, str, str]] = set()
+            seen_leaf_per_repo: set[tuple[str, str, str]] = set()
+            for sc, owner, repo, branch, pref, tree in ordered:
+                key = (owner, repo, pref)
+                leaf = (PurePosixPath(pref).name if pref else repo).casefold()
+                leaf_key = (owner.casefold(), repo.casefold(), leaf)
+                if key in seen_keys or leaf_key in seen_leaf_per_repo:
+                    continue
+                seen_keys.add(key)
+                seen_leaf_per_repo.add(leaf_key)
+                deduped.append((sc, owner, repo, branch, pref, tree))
+                if len(deduped) >= max_candidates:
+                    break
+            return deduped
+
+        deduped_targets = _dedupe_and_rank(candidate_targets)
+
+        def _fetch_and_assess(tgt: tuple[float, str, str, str, str, list[dict]]) -> tuple[dict | None, str | None]:
+            _, owner, repo, branch, pref, tree = tgt
             local_dir = self._download_skill_folder(owner, repo, branch, pref, tree)
             if local_dir is None:
                 return None, None
@@ -901,18 +1098,64 @@ class OnlineSkillSearcher:
                 "assessment": rep,
             }, None
 
-        downloaded_pkgs: list[dict] = []
-        if len(deduped_targets) <= 1 or self._custom_http:
-            dl_results = [_fetch_and_assess(tgt) for tgt in deduped_targets]
-        else:
-            with ThreadPoolExecutor(max_workers=min(2, len(deduped_targets))) as pool:
-                dl_results = list(pool.map(_fetch_and_assess, deduped_targets))
+        def _run_fetch_batch(batch: list[tuple[float, str, str, str, str, list[dict]]]) -> list[dict]:
+            out: list[dict] = []
+            if len(batch) <= 1 or self._custom_http:
+                dl_results = [_fetch_and_assess(tgt) for tgt in batch]
+            else:
+                with ThreadPoolExecutor(max_workers=min(2, len(batch))) as pool:
+                    dl_results = list(pool.map(_fetch_and_assess, batch))
+            for pkg_item, err in dl_results:
+                if err:
+                    errors.append(err)
+                elif pkg_item is not None:
+                    out.append(pkg_item)
+            return out
 
-        for pkg_item, err in dl_results:
-            if err:
-                errors.append(err)
-            elif pkg_item is not None:
-                downloaded_pkgs.append(pkg_item)
+        # Progressive vetting: download top-2 first when top snapshot hit holds a decisive lead
+        downloaded_pkgs: list[dict] = []
+        if strong_snap and len(deduped_targets) > 2 and deduped_targets[0][0] >= 6.0 and deduped_targets[0][0] >= 1.35 * deduped_targets[2][0]:
+            downloaded_pkgs.extend(_run_fetch_batch(deduped_targets[:2]))
+            has_clean_top = any(
+                (p["assessment"]["quality_tier"] in ("A", "B")) and not p["assessment"]["review_reasons"]
+                for p in downloaded_pkgs
+            )
+            if not has_clean_top:
+                downloaded_pkgs.extend(_run_fetch_batch(deduped_targets[2:]))
+        else:
+            downloaded_pkgs.extend(_run_fetch_batch(deduped_targets))
+
+        # If snapshot hits were all quarantined/blocked OR lack a clean match covering the primary anchor, retry live GitHub search
+        def _matches_primary(pkg: dict) -> bool:
+            if not primary_anchors:
+                return True
+            assess = pkg.get("assessment", {})
+            hay = " ".join([
+                str(pkg.get("path", "")),
+                str(pkg.get("source_url", "")),
+                str(assess.get("name", "")),
+                str(assess.get("declared_tags", {}).get("purpose", "")),
+                " ".join(assess.get("context_profile", {}).get("headings", [])),
+            ])
+            return primary_anchors[0] in set(_split_subtokens(hay))
+
+        clean_ab = [
+            p
+            for p in downloaded_pkgs
+            if (p["assessment"]["quality_tier"] in ("A", "B"))
+            and not p["assessment"]["review_reasons"]
+            and _matches_primary(p)
+        ]
+        exact_quarantined = any(
+            primary_anchors and p["path"].rsplit("__", 1)[-1].casefold() == primary_anchors[0]
+            for p in downloaded_pkgs
+        )
+        if not clean_ab and not exact_quarantined and not need_live_repo_search and primary_anchors:
+            live_extra = _dedupe_and_rank(_live_github_search())
+            already = {(t[1], t[2], t[4]) for t in deduped_targets}
+            live_new = [t for t in live_extra if (t[1], t[2], t[4]) not in already][:3]
+            if live_new:
+                downloaded_pkgs.extend(_run_fetch_batch(live_new))
 
         if not downloaded_pkgs:
             return {

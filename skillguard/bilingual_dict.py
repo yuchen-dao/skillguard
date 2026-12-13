@@ -67,6 +67,12 @@ ZH_TECH_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("向量检索", ("rag", "vector-search")),
     ("幻灯片", ("pptx", "slides", "presentation")),
     ("分子对接", ("docking", "cheminformatics")),
+    ("分子描述符", ("molecular", "descriptors", "rdkit")),
+    ("天文", ("astronomy", "astropy")),
+    ("天球坐标", ("skycoord", "astropy", "coordinates")),
+    ("订阅支付", ("stripe", "subscription", "billing")),
+    ("自动化构建", ("ci", "cd", "workflows")),
+    ("流水线", ("pipeline", "workflows")),
     ("蛋白质", ("protein", "alphafold")),
 )
 

@@ -65,6 +65,21 @@ flowchart LR
 | **中文：`生成并编辑带公式格式的 Excel 财务报表`** | `8.52s` 漏召回失败 | **`4.51s` 搜出并如实拦截** | 精准定位 `anthropics/skills/xlsx`，检出共享验证器 `except: pass` 与 `soffice.py` env+socket 风险，诚实隔离为 **`D_blocked`** | 安全拦截 |
 | **无关负样本：`bake sourdough bread...`** | `0.67s` 正确拒答 | **`0.95s` 正确拒答** | `abstained_no_vetted_match`（零误匹配） | — |
 
+### 3b. 24 场景“0 本地库”冷启动纯联网搜寻与 DeepSeek 端到端评测（Before `v1.2.0` vs 优化后）
+为严格检验**本地库完全为空（`assessed = 0`）**时纯联网找包、安检隔离与省 Token 切片的真实能力（且**绝不作弊将 Track 3 仓库写入默认 `DEFAULT_SKILL_HUBS` 白名单**），基于 [`benchmarks/run_online_eval.py`](benchmarks/run_online_eval.py) 在 Windows + 真实 GitHub + DeepSeek (`deepseek-chat`, `--track3-delay 7.0`) 上完成 **24 场景（4 赛道 + 8 题 DeepSeek E2E）** 优化前后对照实测：
+
+| 评测赛道 / 指标 | 优化前 (`v1.2.0` 基线) | 优化后（实时精调版） | 关键实测变化与说明 |
+| :--- | :--- | :--- | :--- |
+| **总通过率 (24 场景)** | `17/24` (**70.8%**) | **`20/24` (83.3%)** | 整体净提升 **+12.5 pp**，全网 HTTP/API 报错 **`0` 次** |
+| **平均端到端耗时** | `17.67s` | **`7.60s`（提速 2.3×）** | 去掉快照同义路径冗余下载，增设 `codeload` 与仓大小上限 |
+| **Track 1：英文快照仓内 (8题)** | `7/8` (87.5%) / `49.56s` | **`8/8` (100.0%) / `4.84s`（提速 10.2×）** | 叶子精确匹配修正 `RDKit` vs `molfeat` 误排；平均省 Token **`76.9%`** |
+| **Track 2：中文跨语种+投毒拦截 (6题)** | `6/6` (100.0%) / `2.10s` | **`6/6` (100.0%) / `2.60s`** | 精准拦截 `anthropics/skills/xlsx` 与 `excel-analyst-pro`（`D` 级），安全替换为干净 `B` 级包 `audit-xls`；平均省 **`73.5%`** |
+| **Track 3：冷门仓外 GitHub 实时搜寻 (6题)** | `0/6` (**0.0%**) / `1.80s` | **`3/6` (50.0%) / `13.87s`** | 实搜命中 `supabase/agent-skills`、`cloudflare/skills/workers-development`、`BagelHole/.../helm-charts`（均 `B` 级，平均省 **`66.5%`**）；如实未命中/错选 `Playwright`、`Remotion`、`Stripe (中)` 3 题 |
+| **Track 4：完全无关负样本拒答 (4题)** | `4/4` (100.0%) / `1.07s` | `3/4` (75.0%) / `11.21s` | 正确拒答酸面包、红烧肉、京都旅游；`2026世界杯规则` 因外网低重叠误命中 `lets-scroll` |
+| **DeepSeek 端到端 E2E (8 题 oracle)** | Arm A `8/8` / Arm C `5/8` (**62.5%**) | **Arm A `8/8` / Arm C Live `8/8` (100.0%)** | 联网隔离安检后注入简报（平均节省 7–99% 冗余原文档），`8/8` 全部一次性通过代码/规范断言 |
+
+> **关键优化项**：(1) 公开快照去重优先标准 `skills/` 路径，禁止 `"deployment"/"cloud"/"browser"` 等泛化词跨库假命中；(2) 分离主锚点词与泛化技术词，直播 GitHub 搜索精简为 `<anchor> agent skills` -> `<anchor> SKILL.md` 双层精确查寻；(3) 修复快照 IDF 高分饿死低分实时外网结果的bug，并避免非主锚点 `B` 级包阻断隔离后外网兜底；(4) 全程优先走零配额 `codeload` zip（与 `-c http.sslBackend=openssl` 稀疏克隆），突破未认证 GitHub REST `60/hr` 限额。
+
 ### 4. 本地 281 个官方真实 Skill 库压测（HuggingFace + Anthropic + NVIDIA）
 - **质量分布零误杀**：`A=11` / `B=67` / `C=165` / `D=38`（新增 JS/TS/Shell/`npx -y` 安全规则后误杀增量为 **0**）。
 - **检索响应**：启用常驻内存热目录签名缓存后，第二次起本地任务检索耗时从 `~5,500 ms` 降至 **`547–583 ms`（提速 ~10×）**。

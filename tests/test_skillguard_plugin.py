@@ -20,6 +20,7 @@ if str(PLUGIN_ROOT) not in sys.path:
 from skillguard import SkillLibraryManager, assess_skill, build_token_efficient_brief, run_tier3_sandbox_probe
 from skillguard.neural_bge import UnigramJsonTokenizer, get_bge_encoder
 from skillguard.online_discovery import OnlineSkillSearcher, build_github_queries, parse_github_target
+from skillguard.retriever import select_candidates
 
 
 class SkillGuardPluginTests(unittest.TestCase):
@@ -612,6 +613,270 @@ class SkillGuardPluginTests(unittest.TestCase):
             self.assertTrue(brief["allowed"])
             self.assertIn("Pull", brief["brief_markdown"])
             self.assertIn("Stateless", brief["brief_markdown"])
+
+    def test_online_abstained_not_admitted_by_resolve_for_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = SkillLibraryManager(home_dir=Path(tmp) / "home")
+            mgr.searcher.search_and_vet_online = lambda *a, **kw: {  # type: ignore[method-assign]
+                "queries_used": ["sourdough bread"],
+                "used_llm_refiner": False,
+                "candidates_downloaded": 1,
+                "abstained": True,
+                "shortlist": [{"path": "unrelated__skill", "quality_tier": "A", "substance_score": 90, "score": 0.1, "abs_path": tmp, "assessment": assess_skill(PLUGIN_ROOT / "skills" / "skill-discovery")}],
+                "quarantined_blocked": [],
+                "errors": [],
+            }
+            res = mgr.resolve_for_task("bake sourdough bread at home", enable_online_search=True, min_tier="B")
+            self.assertEqual(res["status"], "abstained_no_vetted_match")
+            self.assertIsNone(res["selected"])
+
+    def test_snapshot_dedupe_prefers_skills_path_and_blocks_generic_anchor_spoof(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            idx_path = root / "idx.json.gz"
+            idx_data = {
+                "schema_version": 1,
+                "hubs": ["huggingface/skills", "vercel-labs/agent-skills"],
+                "skills": [
+                    {
+                        "owner": "huggingface", "repo": "skills", "branch": "main",
+                        "prefix": "mcp-skills/review/legacy/hf-jobs", "name": "hf-jobs",
+                        "description": "Legacy review draft for hf jobs.", "headings": ["Usage"], "files": ["SKILL.md"],
+                    },
+                    {
+                        "owner": "huggingface", "repo": "skills", "branch": "main",
+                        "prefix": "skills/hf-jobs", "name": "hf-jobs",
+                        "description": "Canonical hf jobs GPU workloads skill.", "headings": ["Usage"], "files": ["SKILL.md"],
+                    },
+                    {
+                        "owner": "huggingface", "repo": "skills", "branch": "main",
+                        "prefix": "skills/hf-cloud-sagemaker-deployment-planner",
+                        "name": "hf-cloud-sagemaker-deployment-planner",
+                        "description": "Plan SageMaker cloud deployment storage workflows.", "headings": ["Deployment"], "files": ["SKILL.md"],
+                    },
+                ],
+            }
+            with gzip.open(idx_path, "wt", encoding="utf-8") as fh:
+                json.dump(idx_data, fh)
+
+            s = OnlineSkillSearcher(root / "q", index_path=idx_path)
+            # Deduplication keeps canonical skills/hf-jobs once
+            hits = s._search_public_index(
+                idx_data,
+                {"hf", "jobs", "gpu"},
+                set(),
+                anchor_terms={"hf", "jobs", "gpu"},
+                primary_anchors=["hf", "jobs", "gpu"],
+                max_hits=5,
+            )
+            prefixes = [h[4] for h in hits]
+            self.assertIn("skills/hf-jobs", prefixes)
+            self.assertNotIn("mcp-skills/review/legacy/hf-jobs", prefixes)
+            self.assertEqual(hits[0][4], "skills/hf-jobs")
+
+            # Generic overlap ("deployment", "storage", "cloud") must NOT match Cloudflare or Kubernetes
+            spoof_cf = s._search_public_index(
+                idx_data,
+                {"cloudflare", "workers", "wrangler", "deployment", "storage"},
+                set(),
+                anchor_terms={"cloudflare", "workers", "wrangler"},
+                primary_anchors=["cloudflare", "workers", "wrangler"],
+                max_hits=5,
+            )
+            self.assertEqual(spoof_cf, [])
+
+    def test_live_github_search_uses_concise_anchor_queries_with_tier2_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            idx_path = root / "idx.json.gz"
+            with gzip.open(idx_path, "wt", encoding="utf-8") as fh:
+                json.dump({"schema_version": 1, "hubs": ["anthropics/skills"], "skills": []}, fh)
+
+            seen_search_urls: list[str] = []
+
+            def fake_get_json(url: str) -> dict:
+                if "/search/repositories" in url:
+                    seen_search_urls.append(url)
+                    if "agent%20skills" in url:
+                        return {"items": [{"full_name": "other/unrelated", "default_branch": "main", "description": "frontend helpers"}]}
+                    if "SKILL.md" in url:
+                        return {"items": [{"full_name": "acme/stripe-skills", "default_branch": "main", "description": "Stripe billing skills"}]}
+                if "other/unrelated/git/trees/" in url:
+                    return {"tree": [{"type": "blob", "path": "skills/form/SKILL.md", "size": 100}]}
+                if "acme/stripe-skills/git/trees/" in url:
+                    return {"tree": [
+                        {"type": "blob", "path": "skills/stripe/SKILL.md", "size": 220},
+                        {"type": "blob", "path": "skills/stripe/scripts/verify.py", "size": 120},
+                    ]}
+                return {"default_branch": "main"}
+
+            def fake_get_bytes(url: str) -> bytes:
+                if url.endswith("skills/stripe/SKILL.md"):
+                    return (
+                        b"---\nname: stripe\ndescription: Stripe subscriptions and webhook signature verification.\nlicense: MIT\n---\n"
+                        b"## Usage\n```bash\npython scripts/verify.py --secret whsec_test\n```\n"
+                    )
+                if url.endswith("skills/stripe/scripts/verify.py"):
+                    return b"import argparse\np = argparse.ArgumentParser()\np.add_argument('--secret', required=True)\n"
+                raise FileNotFoundError(url)
+
+            s = OnlineSkillSearcher(
+                root / "q",
+                hubs=("anthropics/skills",),
+                index_path=idx_path,
+                http_get_json=fake_get_json,
+                http_get_bytes=fake_get_bytes,
+            )
+            res = s.search_and_vet_online("使用 Stripe 集成订阅支付与 Webhook 验签", max_candidates=3)
+            self.assertGreaterEqual(len(seen_search_urls), 2)
+            self.assertIn("stripe%20agent%20skills", seen_search_urls[0])
+            self.assertIn("stripe%20SKILL.md", seen_search_urls[1])
+            self.assertFalse(res.get("abstained"))
+            self.assertTrue(res["shortlist"])
+            self.assertIn("stripe", res["shortlist"][0]["path"])
+
+    def test_exact_leaf_specificity_ranks_rdkit_above_molfeat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            molfeat_dir = root / "K-Dense-AI__claude-scientific-skills__molfeat"
+            (molfeat_dir / "scripts").mkdir(parents=True)
+            (molfeat_dir / "tests").mkdir(parents=True)
+            (molfeat_dir / "SKILL.md").write_text(
+                "---\nname: molfeat\ndescription: Compute molecular descriptors, fingerprints, and SMILES featurization atop RDKit.\nlicense: MIT\n---\n"
+                "## Usage\n```python\nfrom molfeat.calc import FPCalculator\n```\n",
+                encoding="utf-8",
+            )
+            (molfeat_dir / "scripts" / "featurize.py").write_text("import argparse\np=argparse.ArgumentParser()\np.add_argument('--smiles')\n", encoding="utf-8")
+            (molfeat_dir / "tests" / "test_f.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n", encoding="utf-8")
+
+            rdkit_dir = root / "K-Dense-AI__claude-scientific-skills__rdkit"
+            (rdkit_dir / "scripts").mkdir(parents=True)
+            (rdkit_dir / "SKILL.md").write_text(
+                "---\nname: rdkit\ndescription: Compute molecular descriptors, fingerprints, and SMILES sanitization directly with RDKit.\nlicense: MIT\n---\n"
+                "## Usage\n```python\nfrom rdkit import Chem\n```\n",
+                encoding="utf-8",
+            )
+            (rdkit_dir / "scripts" / "desc.py").write_text("import argparse\np=argparse.ArgumentParser()\np.add_argument('--smiles')\n", encoding="utf-8")
+
+            cat = {
+                "schema_version": 4,
+                "packages": [
+                    {"path": molfeat_dir.name, "assessment": assess_skill(molfeat_dir, package_path=molfeat_dir.name)},
+                    {"path": rdkit_dir.name, "assessment": assess_skill(rdkit_dir, package_path=rdkit_dir.name)},
+                ],
+                "relations": [],
+                "errors": [],
+                "skipped_directory_links": [],
+            }
+            ranked = select_candidates(
+                cat,
+                "compute molecular descriptors fingerprints and SMILES sanitization with RDKit",
+                enable_neural_bge=False,
+                limit=2,
+            )
+            self.assertEqual(ranked["shortlist"][0]["path"], rdkit_dir.name)
+
+    def test_live_search_not_starved_by_unanchored_snapshot_idf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            idx_path = root / "idx.json.gz"
+            idx_data = {
+                "schema_version": 1,
+                "hubs": ["expo/skills"],
+                "skills": [
+                    {
+                        "owner": "expo",
+                        "repo": "skills",
+                        "branch": "main",
+                        "prefix": "plugins/expo-app-design/skills/eas-hosting",
+                        "name": "eas-hosting",
+                        "description": "Deploy API routes to Cloudflare Workers or EAS Hosting.",
+                        "headings": ["Workers Deployment", "Setup"],
+                        "files": ["SKILL.md"],
+                    },
+                    {
+                        "owner": "expo",
+                        "repo": "skills",
+                        "branch": "main",
+                        "prefix": "plugins/expo-app-design/skills/expo-api-routes",
+                        "name": "expo-api-routes",
+                        "description": "Build server endpoints for mobile apps.",
+                        "headings": ["Routes"],
+                        "files": ["SKILL.md"],
+                    },
+                ],
+            }
+            with gzip.open(idx_path, "wt", encoding="utf-8") as fh:
+                json.dump(idx_data, fh)
+
+            def fake_get_json(url: str) -> dict:
+                if "/search/repositories" in url:
+                    return {"items": [{"full_name": "cloudflare/skills", "default_branch": "main", "description": "Cloudflare Workers skills", "size": 500}]}
+                if "cloudflare/skills/git/trees/" in url:
+                    return {"tree": [{"type": "blob", "path": "skills/workers/SKILL.md", "size": 250}]}
+                if "expo/skills/git/trees/" in url:
+                    return {"tree": [{"type": "blob", "path": "plugins/expo-app-design/skills/eas-hosting/SKILL.md", "size": 250}]}
+                return {"default_branch": "main"}
+
+            def fake_get_bytes(url: str) -> bytes:
+                if "cloudflare/skills" in url and url.endswith("skills/workers/SKILL.md"):
+                    return (
+                        b"---\nname: workers\ndescription: Deploy Cloudflare Workers with Wrangler CLI and KV/R2 storage.\nlicense: MIT\n---\n"
+                        b"## Usage\n```bash\nnpx wrangler deploy\n```\n"
+                    )
+                if "expo/skills" in url:
+                    return (
+                        b"---\nname: eas-hosting\ndescription: EAS hosting deployment helper.\nlicense: MIT\n---\n"
+                        b"## Usage\n```bash\neas deploy\n```\n"
+                    )
+                raise FileNotFoundError(url)
+
+            s = OnlineSkillSearcher(
+                root / "q",
+                hubs=("expo/skills",),
+                index_path=idx_path,
+                http_get_json=fake_get_json,
+                http_get_bytes=fake_get_bytes,
+            )
+            res = s.search_and_vet_online("Cloudflare Workers Wrangler CLI KV and R2 deployment", max_candidates=3)
+            self.assertFalse(res.get("abstained"))
+            self.assertTrue(res["shortlist"])
+            self.assertIn("cloudflare__skills", res["shortlist"][0]["path"])
+
+    def test_small_pool_chinese_negative_control_abstains(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scroll_dir = root / "AIwithhassan__lets-scroll"
+            scroll_dir.mkdir(parents=True)
+            (scroll_dir / "SKILL.md").write_text(
+                "---\nname: lets-scroll\ndescription: Smooth CSS and GSAP scroll animations for landing pages.\nlicense: MIT\n---\n"
+                "## Usage\n```javascript\nwindow.scrollTo({ top: 0, behavior: 'smooth' });\n```\n",
+                encoding="utf-8",
+            )
+            hero_dir = root / "example__card-rules"
+            hero_dir.mkdir(parents=True)
+            (hero_dir / "SKILL.md").write_text(
+                "---\nname: card-rules\ndescription: Interactive UI layout card group styling.\nlicense: MIT\n---\n"
+                "## Usage\n```css\n.card-group { display: grid; }\n```\n",
+                encoding="utf-8",
+            )
+            cat = {
+                "schema_version": 4,
+                "packages": [
+                    {"path": scroll_dir.name, "assessment": assess_skill(scroll_dir, package_path=scroll_dir.name)},
+                    {"path": hero_dir.name, "assessment": assess_skill(hero_dir, package_path=hero_dir.name)},
+                ],
+                "relations": [],
+                "errors": [],
+                "skipped_directory_links": [],
+            }
+            ranked = select_candidates(
+                cat,
+                "2026年世界杯小组赛出线规则介绍",
+                limit=3,
+            )
+            self.assertTrue(ranked["abstained"])
+            self.assertEqual(ranked["shortlist"], [])
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@ from skillguard.http_client import urlopen_resilient
 from skillguard.online_discovery import (
     DEFAULT_SKILL_HUBS,
     _MAX_ARCHIVE_BYTES,
+    _prefix_priority,
     collect_skill_rel_files,
     prioritize_skill_files,
 )
@@ -68,13 +69,12 @@ def _index_hub_from_zip(owner: str, repo: str, branch: str, max_per_hub: int, ti
                 skill_md_texts[rel_repo] = raw_bytes.decode("utf-8", errors="ignore")
 
     prefixes = sorted(
-        {
-            p[: -len("SKILL.md")].rstrip("/")
-            for p in skill_md_texts
-        }
+        {p[: -len("SKILL.md")].rstrip("/") for p in skill_md_texts},
+        key=_prefix_priority,
     )[:max_per_hub]
 
     rows: list[dict] = []
+    seen_names: set[str] = set()
     for norm_pref in prefixes:
         md_path = f"{norm_pref}/SKILL.md" if norm_pref else "SKILL.md"
         doc_text = skill_md_texts.get(md_path, "")
@@ -87,6 +87,10 @@ def _index_hub_from_zip(owner: str, repo: str, branch: str, max_per_hub: int, ti
         fields = parse_frontmatter(doc_text)
         leaf = PurePosixPath(norm_pref).name if norm_pref else repo
         name = str(fields.get("name") or leaf).strip()
+        name_key = name.casefold()
+        if name_key in seen_names:
+            continue
+        seen_names.add(name_key)
         desc = " ".join(str(fields.get("description") or "").split())[:320]
         headings = [m[1].strip() for m in re.finditer(r"(?m)^#{1,3}\s+(.+?)\s*$", doc_text)][:6]
         rows.append({
