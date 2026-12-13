@@ -44,7 +44,7 @@ from .static_scanner import (
     scan_spec_and_robustness,
     scan_unicode_smuggling,
 )
-from .tree_discovery import discover_package_tree
+from .tree_discovery import discover_package_tree, is_link_or_junction
 
 SCHEMA_VERSION = 4
 PIPELINE_VERSION = "1.0-skillguard-plugin"
@@ -204,7 +204,7 @@ def assess_skill(
 ) -> dict:
     """Evaluate a skill package directory or standalone .md file as untrusted data."""
     target = Path(folder_or_md)
-    if target.is_symlink() or target.is_junction():
+    if is_link_or_junction(target):
         raise ValueError("Expected a regular package directory or markdown document")
 
     files: dict[str, bytes] = {}
@@ -242,7 +242,7 @@ def assess_skill(
                     dirs.remove(name)
                     delegated_subpackages.append(rel_child)
                     continue
-                if path.is_symlink() or path.is_junction():
+                if is_link_or_junction(path):
                     dirs.remove(name)
                     skipped.append(rel_child)
             for name in sorted(names):
@@ -477,7 +477,7 @@ def _quick_fingerprint_package(folder: Path, excluded_subdirs: tuple[str, ...]) 
             if rel_child in excluded_set:
                 dirs.remove(name)
                 continue
-            if path.is_symlink() or path.is_junction():
+            if is_link_or_junction(path):
                 dirs.remove(name)
                 unread = True
         for name in sorted(names):

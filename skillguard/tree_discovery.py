@@ -16,9 +16,23 @@ class PackageNode:
     parent_path: str | None
 
 
+def is_link_or_junction(path: Path) -> bool:
+    """Return True if path is a symlink or directory junction (Python 3.10+ compatible)."""
+    if path.is_symlink():
+        return True
+    checker = getattr(path, "is_junction", None)
+    if callable(checker):
+        return bool(checker())
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return bool(getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
 def discover_package_tree(root: Path) -> tuple[list[PackageNode], list[dict], list[str]]:
     """Walk ``root`` safely and partition nested SKILL.md folders by nearest owner."""
-    if not root.is_dir() or root.is_symlink() or root.is_junction():
+    if not root.is_dir() or is_link_or_junction(root):
         raise ValueError("Expected a regular directory")
 
     errors: list[dict] = []
@@ -33,7 +47,7 @@ def discover_package_tree(root: Path) -> tuple[list[PackageNode], list[dict], li
         dirs.sort()
         for name in dirs.copy():
             child = folder / name
-            if child.is_symlink() or child.is_junction():
+            if is_link_or_junction(child):
                 dirs.remove(name)
                 skipped_links.append(child.relative_to(root).as_posix())
         if "SKILL.md" in names:
