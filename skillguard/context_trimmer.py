@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 import re
 
@@ -11,18 +13,39 @@ from .bilingual_dict import (
     extract_zh_tech_expansions,
     translate_zh_to_english_query,
 )
+from .neural_bge import get_bge_encoder
 
 _ACTIONABLE_HEADING_RE = re.compile(
-    r"usage|command|cli|workflow|step|quick|example|verif|test|troubleshoot|error|pitfall|limit|config|script|choose|model|用法|步骤|命令|示例|验收|排错|限制",
+    r"usage|command|cli|workflow|step|quick|example|verif|test|troubleshoot|error|pitfall|limit|config|script|choose|model|flag|option|api|endpoint|用法|步骤|命令|示例|验收|排错|限制|参数",
     re.I,
 )
 _FLUFF_HEADING_RE = re.compile(r"overview|background|philosophy|history|about|introduction|why\s+", re.I)
+_SKELETON_HEADING_RE = re.compile(
+    r"^(?:overview|about|prerequisites?|requirements?|constraints?|limitations?|security|caution|warnings?|简介|前置|安全|限制)\b",
+    re.I,
+)
 _TABLE_RE = re.compile(r"(?m)^\|.+\|\s*\r?\n\|[-:| ]+\|")
 _CLI_FLAG_OR_ENDPOINT_RE = re.compile(r"--[a-z0-9][\w-]*|`[^`\n]+`", re.I)
+_FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 _EN_STOP = frozenset({
     "a", "an", "the", "and", "or", "in", "on", "at", "to", "for", "of", "with", "by", "from",
-    "is", "are", "be", "how", "what", "my", "your", "this", "that", "use", "using",
+    "is", "are", "be", "how", "what", "my", "your", "this", "that", "use", "using", "via",
+    "into", "can", "you", "need", "want", "please", "help", "show", "run", "make", "get",
 })
+
+
+@dataclass
+class MarkdownSection:
+    idx: int
+    heading: str
+    heading_path: str
+    level: int
+    body: str
+    est_tokens: int
+    has_code: bool
+    has_table: bool
+    is_skeleton_candidate: bool
+    source_file: str = "SKILL.md"
 
 
 def estimate_tokens(text: str) -> int:
@@ -31,6 +54,157 @@ def estimate_tokens(text: str) -> int:
     ascii_chars = sum(1 for c in text if ord(c) < 128)
     non_ascii = len(text) - ascii_chars
     return max(1, round(ascii_chars / 4.0 + non_ascii * 1.2))
+
+
+def _strip_frontmatter(raw_text: str) -> str:
+    return re.sub(r"^---\s*\n.*?\n---(?:\s|$)", "", raw_text, count=1, flags=re.S).strip()
+
+
+def _split_by_heading_outside_fences(text: str, prefix: str) -> list[str]:
+    """Split markdown text on lines starting with `prefix` (e.g. '## ' or '### ') while ignoring fenced code blocks."""
+    blocks: list[list[str]] = []
+    current: list[str] = []
+    fence_char = ""
+    fence_len = 0
+
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if not fence_char:
+            m = _FENCE_OPEN_RE.match(line)
+            if m:
+                fence_char = m.group(1)[0]
+                fence_len = len(m.group(1))
+            elif stripped.startswith(prefix) and current:
+                blocks.append(current)
+                current = [line]
+                continue
+        else:
+            close_m = re.match(rf"^\s*{re.escape(fence_char)}{{{fence_len},}}\s*$", line)
+            if close_m:
+                fence_char = ""
+                fence_len = 0
+        current.append(line)
+
+    if current:
+        blocks.append(current)
+    return ["\n".join(b).strip() for b in blocks if "\n".join(b).strip()]
+
+
+def parse_markdown_sections(raw_text: str, *, max_h2_tokens: int = 350) -> list[MarkdownSection]:
+    """Parse Markdown into fence-aware H2/H3 sections with breadcrumb heading paths."""
+    body = _strip_frontmatter(raw_text)
+    if not body:
+        return []
+
+    h2_blocks = _split_by_heading_outside_fences(body, "## ")
+    sections: list[MarkdownSection] = []
+    idx = 0
+
+    for h2 in h2_blocks:
+        lines = h2.splitlines()
+        first = lines[0].strip()
+        if first.startswith("## "):
+            h2_title = first[3:].strip()
+            if estimate_tokens(h2) > max_h2_tokens:
+                sub_parts = _split_by_heading_outside_fences(h2, "### ")
+            else:
+                sub_parts = [h2]
+
+            if len(sub_parts) > 1:
+                for sub_idx, sub in enumerate(sub_parts):
+                    sub_first = sub.splitlines()[0].strip()
+                    if sub_idx == 0 and not sub_first.startswith("### "):
+                        sec_body = sub
+                        heading = h2_title
+                        heading_path = h2_title
+                        level = 2
+                    else:
+                        h3_title = sub_first[4:].strip() if sub_first.startswith("### ") else h2_title
+                        sec_body = f"## {h2_title}\n{sub}" if not sub.startswith("## ") else sub
+                        heading = h3_title
+                        heading_path = f"{h2_title} / {h3_title}"
+                        level = 3
+                    sections.append(MarkdownSection(
+                        idx=idx,
+                        heading=heading,
+                        heading_path=heading_path,
+                        level=level,
+                        body=sec_body,
+                        est_tokens=estimate_tokens(sec_body),
+                        has_code=("```" in sec_body or "~~~" in sec_body),
+                        has_table=bool(_TABLE_RE.search(sec_body)),
+                        is_skeleton_candidate=bool(_SKELETON_HEADING_RE.search(heading)),
+                    ))
+                    idx += 1
+            else:
+                sections.append(MarkdownSection(
+                    idx=idx,
+                    heading=h2_title,
+                    heading_path=h2_title,
+                    level=2,
+                    body=h2,
+                    est_tokens=estimate_tokens(h2),
+                    has_code=("```" in h2 or "~~~" in h2),
+                    has_table=bool(_TABLE_RE.search(h2)),
+                    is_skeleton_candidate=bool(_SKELETON_HEADING_RE.search(h2_title)),
+                ))
+                idx += 1
+        else:
+            heading = first.lstrip("# ").strip() or "Overview"
+            sections.append(MarkdownSection(
+                idx=idx,
+                heading=heading,
+                heading_path=heading,
+                level=0,
+                body=h2,
+                est_tokens=estimate_tokens(h2),
+                has_code=("```" in h2 or "~~~" in h2),
+                has_table=bool(_TABLE_RE.search(h2)),
+                is_skeleton_candidate=True,
+            ))
+            idx += 1
+
+    return sections
+
+
+def extract_literal_anchors(query: str) -> set[str]:
+    """Extract high-specificity literal technical anchors (CLI flags, API paths, env vars, subcommands)."""
+    if not query or not query.strip():
+        return set()
+    anchors: set[str] = set()
+
+    # Backtick-quoted commands/flags/identifiers
+    for m in re.findall(r"`([^`\n]{2,64})`", query):
+        val = m.strip().casefold()
+        if val and val not in _EN_STOP:
+            anchors.add(val)
+
+    # Long CLI flags (--flavor, --dry-run, --expand)
+    for m in re.findall(r"(?<![\w-])--[a-z0-9][a-z0-9_-]*", query.casefold()):
+        anchors.add(m)
+
+    # Standalone short CLI flags (-f, -p, -o)
+    for m in re.findall(r"(?:^|\s)(-[a-zA-Z0-9])(?=\s|$|[.,;:])", query):
+        anchors.add(m.casefold())
+
+    # Technical identifiers with _, ., /, :, - or CamelCase / digits+letters
+    for raw_tok in re.findall(r"[A-Za-z0-9_./:-]{2,64}", query):
+        tok = raw_tok.strip(".,;:()[]{}\"'")
+        if len(tok) < 2:
+            continue
+        has_special = any(ch in tok for ch in ("_", "/", "::", "."))
+        has_hyphen_tech = "-" in tok and not tok.startswith("-") and any(ch.isalpha() for ch in tok)
+        is_camel = bool(re.search(r"[a-z][A-Z]", tok))
+        is_all_caps_env = tok.isupper() and len(tok) >= 3 and any(ch.isalpha() for ch in tok)
+        if has_special or has_hyphen_tech or is_camel or is_all_caps_env:
+            low = tok.casefold()
+            if low not in _EN_STOP:
+                anchors.add(low)
+
+    return anchors
+
+
+_extract_literal_anchors = extract_literal_anchors
 
 
 def _query_terms(task: str) -> set[str]:
@@ -59,6 +233,345 @@ def _query_terms(task: str) -> set[str]:
     return terms
 
 
+def score_section(
+    sec: MarkdownSection,
+    query_terms: set[str],
+    literal_anchors: set[str],
+) -> float:
+    """Score a MarkdownSection with literal-anchor and query-relevance dominance over static fluff."""
+    path_lower = sec.heading_path.casefold()
+    body_lower = sec.body.casefold()
+    text_lower = f"{path_lower}\n{body_lower}"
+    sec_words = set(re.findall(r"[a-z0-9]+", text_lower))
+    head_words = set(re.findall(r"[a-z0-9]+", path_lower))
+
+    lit_body_hits = sum(1 for a in literal_anchors if a in text_lower)
+    lit_head_hits = sum(1 for a in literal_anchors if a in path_lower)
+
+    term_body_hits = sum(
+        1
+        for t in query_terms
+        if (t in sec_words if t.isascii() else t in sec.body)
+    )
+    term_head_hits = sum(
+        1
+        for t in query_terms
+        if (t in head_words if t.isascii() else t in sec.heading_path)
+    )
+
+    relevance = (
+        6.0 * lit_body_hits
+        + 3.5 * lit_head_hits
+        + 2.5 * term_body_hits
+        + 2.0 * term_head_hits
+    )
+
+    has_cli_or_ref = bool(_CLI_FLAG_OR_ENDPOINT_RE.search(sec.body))
+    is_actionable = bool(_ACTIONABLE_HEADING_RE.search(sec.heading_path))
+    is_fluff = bool(_FLUFF_HEADING_RE.search(sec.heading)) and not sec.has_code and not sec.has_table
+
+    struct_raw = (
+        (2.5 if sec.has_code else 0.0)
+        + (2.0 if sec.has_table else 0.0)
+        + (1.5 if has_cli_or_ref else 0.0)
+        + (2.0 if is_actionable else 0.0)
+        - (2.0 if is_fluff else 0.0)
+    )
+    struct_scale = 1.0 if (lit_body_hits > 0 or term_body_hits > 0) else 0.35
+    return relevance + struct_raw * struct_scale
+
+
+_score_section = score_section
+
+
+def _split_atomic_blocks(sec_body: str) -> tuple[list[str], list[tuple[str, str]]]:
+    """Split a section into leading heading lines and atomic (kind, text) blocks: code_block, table, paragraph."""
+    lines = sec_body.splitlines()
+    heading_lines: list[str] = []
+    i = 0
+    while i < len(lines) and (lines[i].lstrip().startswith("## ") or lines[i].lstrip().startswith("### ")):
+        heading_lines.append(lines[i])
+        i += 1
+
+    blocks: list[tuple[str, str]] = []
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        if not line.strip():
+            i += 1
+            continue
+
+        # 1. Fenced code block
+        fm = _FENCE_OPEN_RE.match(line)
+        if fm:
+            fchar = fm.group(1)[0]
+            flen = len(fm.group(1))
+            buf = [line]
+            i += 1
+            while i < n:
+                buf.append(lines[i])
+                if re.match(rf"^\s*{re.escape(fchar)}{{{flen},}}\s*$", lines[i]):
+                    i += 1
+                    break
+                i += 1
+            blocks.append(("code_block", "\n".join(buf)))
+            continue
+
+        # 2. Markdown table
+        if (
+            line.lstrip().startswith("|")
+            and i + 1 < n
+            and re.match(r"^\s*\|[-:| ]+\|\s*$", lines[i + 1])
+        ):
+            buf = [line, lines[i + 1]]
+            i += 2
+            while i < n and lines[i].lstrip().startswith("|"):
+                buf.append(lines[i])
+                i += 1
+            blocks.append(("table", "\n".join(buf)))
+            continue
+
+        # 3. Paragraph / list block
+        buf = [line]
+        i += 1
+        while i < n:
+            nxt = lines[i]
+            if not nxt.strip():
+                i += 1
+                break
+            if _FENCE_OPEN_RE.match(nxt):
+                break
+            if (
+                nxt.lstrip().startswith("|")
+                and i + 1 < n
+                and re.match(r"^\s*\|[-:| ]+\|\s*$", lines[i + 1])
+            ):
+                break
+            buf.append(nxt)
+            i += 1
+        blocks.append(("paragraph", "\n".join(buf)))
+
+    return heading_lines, blocks
+
+
+def _score_text_relevance(text: str, query_terms: set[str], literal_anchors: set[str]) -> float:
+    low = text.casefold()
+    words = set(re.findall(r"[a-z0-9]+", low))
+    lit_hits = sum(1 for a in literal_anchors if a in low)
+    term_hits = sum(1 for t in query_terms if (t in words if t.isascii() else t in text))
+    return 6.0 * lit_hits + 2.0 * term_hits
+
+
+def _shrink_table(table_text: str, budget: int, query_terms: set[str], literal_anchors: set[str]) -> str | None:
+    rows = table_text.splitlines()
+    if len(rows) < 3:
+        return table_text if estimate_tokens(table_text) <= budget else None
+    header = rows[:2]
+    data_rows = rows[2:]
+    base_toks = estimate_tokens("\n".join(header) + "\n| ... | (omitted) |")
+    if base_toks > budget:
+        return None
+
+    scored_rows = [
+        (_score_text_relevance(r, query_terms, literal_anchors), idx, r)
+        for idx, r in enumerate(data_rows)
+    ]
+    scored_rows.sort(key=lambda x: (-x[0], x[1]))
+
+    chosen: list[tuple[int, str]] = []
+    used = base_toks
+    for _, idx, r in scored_rows:
+        rtoks = estimate_tokens(r) + 1
+        if used + rtoks <= budget:
+            chosen.append((idx, r))
+            used += rtoks
+    if not chosen:
+        return None
+    chosen.sort(key=lambda x: x[0])
+    omitted = len(data_rows) - len(chosen)
+    out = header + [r for _, r in chosen]
+    if omitted > 0:
+        out.append(f"| ... | ({omitted} rows omitted) |")
+    return "\n".join(out)
+
+
+def _shrink_code_block(code_text: str, budget: int, query_terms: set[str], literal_anchors: set[str]) -> str | None:
+    lines = code_text.splitlines()
+    if len(lines) < 2:
+        return None
+    open_fence = lines[0]
+    close_fence = lines[-1] if re.match(r"^\s*(`{3,}|~{3,})\s*$", lines[-1]) else "```"
+    inner = lines[1:-1] if close_fence == lines[-1] and len(lines) >= 2 else lines[1:]
+    fence_toks = estimate_tokens(f"{open_fence}\n{close_fence}\n# ...")
+    if fence_toks >= budget or not inner:
+        return None
+
+    # Find highest-scoring line to center the window around
+    best_idx = 0
+    best_sc = -1.0
+    for idx, ln in enumerate(inner):
+        sc = _score_text_relevance(ln, query_terms, literal_anchors)
+        if sc > best_sc:
+            best_sc = sc
+            best_idx = idx
+
+    avail = budget - fence_toks
+    lo = best_idx
+    hi = best_idx
+    cur = estimate_tokens(inner[best_idx])
+    while cur < avail and (lo > 0 or hi + 1 < len(inner)):
+        expanded = False
+        if hi + 1 < len(inner):
+            nxt_t = estimate_tokens(inner[hi + 1]) + 1
+            if cur + nxt_t <= avail:
+                hi += 1
+                cur += nxt_t
+                expanded = True
+        if lo > 0:
+            prv_t = estimate_tokens(inner[lo - 1]) + 1
+            if cur + prv_t <= avail:
+                lo -= 1
+                cur += prv_t
+                expanded = True
+        if not expanded:
+            break
+
+    snippet = inner[lo : hi + 1]
+    out_lines = [open_fence]
+    if lo > 0:
+        out_lines.append("# ... [earlier lines omitted]")
+    out_lines.extend(snippet)
+    if hi + 1 < len(inner):
+        out_lines.append("# ... [later lines omitted]")
+    out_lines.append(close_fence)
+    return "\n".join(out_lines)
+
+
+def _shrink_paragraph(para_text: str, budget: int) -> str | None:
+    if budget < 35:
+        return None
+    char_limit = max(80, budget * 3)
+    if len(para_text) <= char_limit:
+        return para_text
+    cut = para_text[:char_limit]
+    last_nl = cut.rfind("\n")
+    last_dot = max(cut.rfind(". "), cut.rfind("。"))
+    split_at = max(last_nl, last_dot)
+    if split_at >= char_limit // 2:
+        cut = cut[: split_at + 1]
+    return cut.rstrip() + " ..."
+
+
+def fit_section_safely(
+    sec: MarkdownSection,
+    budget_tokens: int,
+    query_terms: set[str],
+    literal_anchors: set[str],
+) -> str | None:
+    """Fit a MarkdownSection into `budget_tokens` without breaking code fences or table headers."""
+    if budget_tokens < 60:
+        return None
+    if sec.est_tokens <= budget_tokens:
+        return sec.body
+
+    heading_lines, blocks = _split_atomic_blocks(sec.body)
+    hdr_text = "\n".join(heading_lines)
+    hdr_toks = estimate_tokens(hdr_text)
+    if hdr_toks >= budget_tokens - 30:
+        return None
+
+    if not blocks:
+        return _shrink_paragraph(sec.body, budget_tokens)
+
+    scored_blocks = [
+        (_score_text_relevance(txt, query_terms, literal_anchors), idx, kind, txt)
+        for idx, (kind, txt) in enumerate(blocks)
+    ]
+    scored_blocks.sort(key=lambda x: (-x[0], x[1]))
+
+    chosen: list[tuple[int, str]] = []
+    used = hdr_toks
+    for _, idx, kind, txt in scored_blocks:
+        left = budget_tokens - used
+        if left < 35:
+            break
+        btoks = estimate_tokens(txt)
+        if btoks <= left:
+            chosen.append((idx, txt))
+            used += btoks
+        else:
+            fitted: str | None = None
+            if kind == "table":
+                fitted = _shrink_table(txt, left, query_terms, literal_anchors)
+            elif kind == "code_block":
+                fitted = _shrink_code_block(txt, left, query_terms, literal_anchors)
+            else:
+                fitted = _shrink_paragraph(txt, left)
+            if fitted:
+                chosen.append((idx, fitted))
+                used += estimate_tokens(fitted)
+
+    if not chosen:
+        return None
+    chosen.sort(key=lambda x: x[0])
+    parts = ([hdr_text] if hdr_text else []) + [t for _, t in chosen]
+    return "\n\n".join(parts)
+
+
+_fit_section_safely = fit_section_safely
+
+
+def collect_skill_sections(
+    target: Path,
+    assessment: dict,
+    *,
+    max_h2_tokens: int = 350,
+    max_ref_files: int = 16,
+) -> tuple[list[MarkdownSection], dict[str, list[str]]]:
+    """Collect sections from SKILL.md AND audited references/*.md files, plus SKILL.md link contexts."""
+    md_file = target if target.is_file() else (target / "SKILL.md")
+    raw_doc = md_file.read_text("utf-8-sig", errors="replace") if md_file.is_file() else ""
+    sections = parse_markdown_sections(raw_doc, max_h2_tokens=max_h2_tokens)
+
+    link_contexts: dict[str, list[str]] = {}
+    for line in raw_doc.splitlines():
+        for m in re.finditer(r"\[([^\]]+)\]\(([^)\s#]+\.md)(?:#[^)]+)?\)", line, re.I):
+            rel_link = m.group(2).lstrip("./").replace("\\", "/")
+            link_contexts.setdefault(rel_link, []).append(line)
+
+    if target.is_dir():
+        ref_files = [
+            rel
+            for rel in sorted(assessment.get("file_hashes", {}))
+            if rel.lower().endswith(".md")
+            and rel != "SKILL.md"
+            and rel.startswith(("references/", "rules/", "docs/", "guides/"))
+        ][:max_ref_files]
+        next_idx = len(sections)
+        for rel in ref_files:
+            fp = target / rel
+            if not fp.is_file():
+                continue
+            try:
+                if fp.stat().st_size > 200_000:
+                    continue
+                ref_raw = fp.read_text("utf-8-sig", errors="replace")
+            except OSError:
+                continue
+            ref_secs = parse_markdown_sections(ref_raw, max_h2_tokens=max_h2_tokens)
+            for rsec in ref_secs:
+                rsec.idx = next_idx
+                rsec.source_file = rel
+                rsec.heading_path = f"{rel} > {rsec.heading_path}"
+                rsec.is_skeleton_candidate = False
+                if rsec.level == 0:
+                    rsec.level = 2
+                sections.append(rsec)
+                next_idx += 1
+
+    return sections, link_contexts
+
+
 def _estimate_full_package_tokens(target: Path, assessment: dict) -> int:
     if target.is_file():
         return estimate_tokens(target.read_text("utf-8", errors="replace"))
@@ -73,28 +586,32 @@ def _estimate_full_package_tokens(target: Path, assessment: dict) -> int:
     return max(total, int((assessment.get("context_profile") or {}).get("estimated_prompt_tokens") or 0))
 
 
-def _split_hierarchical_chunks(body: str) -> list[str]:
-    """Split body by H2, and subdivide oversized H2 (>350 tokens) into H3 sub-chunks keeping parent header context."""
-    chunks: list[str] = []
-    for h2 in re.split(r"(?m)(?=^##\s+)", body):
-        sec = h2.strip()
-        if not sec:
-            continue
-        if estimate_tokens(sec) > 350 and re.search(r"(?m)^###\s+", sec):
-            lines = sec.splitlines()
-            parent_hdr = lines[0] if lines[0].startswith("## ") else ""
-            sub_parts = re.split(r"(?m)(?=^###\s+)", sec)
-            for idx, sub in enumerate(sub_parts):
-                s_clean = sub.strip()
-                if not s_clean:
-                    continue
-                if idx > 0 and parent_hdr and not s_clean.startswith("## "):
-                    chunks.append(f"{parent_hdr}\n{s_clean}")
-                else:
-                    chunks.append(s_clean)
-        else:
-            chunks.append(sec)
-    return chunks
+_SECTION_VEC_CACHE: dict[tuple[str, str], object] = {}
+_QUERY_VEC_CACHE: dict[tuple[str, str], object] = {}
+
+
+def _encode_sections_cached(enc: object, sec_texts: list[str]) -> list[object]:
+    backend = str(getattr(enc, "backend_name", "bge"))
+    if len(_SECTION_VEC_CACHE) > 4096:
+        _SECTION_VEC_CACHE.clear()
+    keys = [(backend, hashlib.sha1(t.encode("utf-8", "ignore")).hexdigest()) for t in sec_texts]
+    missing_idx = [i for i, k in enumerate(keys) if k not in _SECTION_VEC_CACHE]
+    if missing_idx:
+        missing_texts = [sec_texts[i] for i in missing_idx]
+        vecs = enc.encode_texts(missing_texts, is_query=False, max_length=160)
+        for idx, vec in zip(missing_idx, vecs):
+            _SECTION_VEC_CACHE[keys[idx]] = vec
+    return [_SECTION_VEC_CACHE[k] for k in keys]
+
+
+def _encode_query_cached(enc: object, task: str) -> object:
+    backend = str(getattr(enc, "backend_name", "bge"))
+    if len(_QUERY_VEC_CACHE) > 1024:
+        _QUERY_VEC_CACHE.clear()
+    k = (backend, task)
+    if k not in _QUERY_VEC_CACHE:
+        _QUERY_VEC_CACHE[k] = enc.encode_texts([task], is_query=True, max_length=128)[0]
+    return _QUERY_VEC_CACHE[k]
 
 
 def build_token_efficient_brief(
@@ -103,12 +620,14 @@ def build_token_efficient_brief(
     *,
     task: str = "",
     token_budget: int = 1400,
+    skill_id: str | None = None,
 ) -> dict:
     """Slice a vetted Skill into a compact, task-focused progressive brief to minimize Agent token burn.
 
-    - Strictly blocks D-tier (unsafe/broken) skills (returns allowed=False).
-    - Keeps metadata header, highest-utility task-relevant sections (favoring runnable commands/verification),
-      and compact on-demand pointers to verified bundled scripts & reference docs.
+    - Strictly blocks D-tier (unsafe/broken) skills BEFORE any slicing (returns allowed=False).
+    - Zone A: Fixed skeleton (metadata header + preamble/constraints).
+    - Zone B: Query-aware dynamically packed sections (literal CLI/API anchors prioritized, safe fence/table trimming).
+    - Zone C: Collapsed TOC pointing to `read_skill_section(skill_id=..., section=...)` for omitted sections.
     """
     target = Path(skill_path)
     qg = assessment.get("quality_grade") or {}
@@ -130,14 +649,16 @@ def build_token_efficient_brief(
             "savings_pct": 100.0 if full_tokens else 0.0,
             "verified_scripts": [],
             "verified_references": [],
+            "omitted_sections": [],
         }
 
     md_file = target if target.is_file() else (target / "SKILL.md")
     raw_doc = md_file.read_text("utf-8-sig", errors="replace") if md_file.is_file() else ""
-    body = re.sub(r"^---\s*\n.*?\n---(?:\s|$)", "", raw_doc, count=1, flags=re.S).strip()
+    sections = parse_markdown_sections(raw_doc)
 
     pp = assessment.get("purpose_profile") or {}
     name = assessment.get("name") or target.name
+    canonical_id = skill_id or name
     purpose = (assessment.get("declared_tags") or {}).get("purpose") or ""
     hier = pp.get("hierarchy_path") or pp.get("resolved_functional") or "general"
 
@@ -151,7 +672,6 @@ def build_token_efficient_brief(
         warns = sorted({w["rule"] for w in assessment["spec_warnings"]})
         header_lines.append(f"- **Caution (Yellow Warnings)**: {', '.join(warns)}")
 
-    # Verified on-demand assets (scripts with AST-verified options + references)
     verified_scripts: list[str] = []
     verified_refs: list[str] = []
     if target.is_dir():
@@ -164,65 +684,123 @@ def build_token_efficient_brief(
     footer_lines: list[str] = []
     if verified_scripts or verified_refs:
         footer_lines.append("\n## On-Demand Verified Local Assets (Read/Run Only If Needed)")
-        for sp in verified_scripts[:6]:
+        for sp in verified_scripts[:4]:
             footer_lines.append(f"- Script: `{sp}`")
-        for rp in verified_refs[:6]:
+        for rp in verified_refs[:4]:
             footer_lines.append(f"- Reference: `{rp}`")
 
     header_text = "\n".join(header_lines)
     footer_text = "\n".join(footer_lines)
     fixed_tokens = estimate_tokens(header_text) + estimate_tokens(footer_text)
-    remaining_budget = max(120, int(token_budget) - fixed_tokens)
+    total_body_tokens = sum(s.est_tokens for s in sections)
 
-    # Split body into H2/H3 chunks and rank by task relevance + structured operational utility
-    raw_sections = _split_hierarchical_chunks(body)
+    # Short-document fast pass: return all SKILL.md sections verbatim when comfortably within budget
+    if fixed_tokens + total_body_tokens <= int(token_budget):
+        brief_parts = [header_text, *[s.body for s in sections]]
+        if footer_text:
+            brief_parts.append(footer_text)
+        brief_md = "\n\n".join(part for part in brief_parts if part.strip())
+        injected_tokens = estimate_tokens(brief_md)
+        tokens_saved = max(0, full_tokens - injected_tokens)
+        savings_pct = round((tokens_saved / full_tokens) * 100.0, 1) if full_tokens > 0 else 0.0
+        return {
+            "allowed": True,
+            "quality_tier": tier,
+            "sub_tier": sub_tier,
+            "substance_score": qg.get("substance_score", 0),
+            "hierarchy_path": hier,
+            "brief_markdown": brief_md,
+            "full_package_tokens": full_tokens,
+            "injected_tokens": injected_tokens,
+            "tokens_saved": tokens_saved,
+            "savings_pct": savings_pct,
+            "verified_scripts": verified_scripts,
+            "verified_references": verified_refs,
+            "omitted_sections": [],
+        }
+
     q_terms = _query_terms(task)
-    scored_sections: list[tuple[float, int, str]] = []
-    for idx, sec_clean in enumerate(raw_sections):
-        if not sec_clean:
-            continue
-        first_line = sec_clean.splitlines()[0]
-        low = sec_clean.casefold()
-        sec_words = set(re.findall(r"[a-z0-9]+", low))
-        overlap = len(q_terms & sec_words) + sum(1 for t in q_terms if not t.isascii() and t in sec_clean)
-        has_code = "```" in sec_clean
-        has_table = bool(_TABLE_RE.search(sec_clean))
-        has_cli_or_ref = bool(_CLI_FLAG_OR_ENDPOINT_RE.search(sec_clean))
-        score = 3.0 * overlap
-        if has_code:
-            score += 4.0
-        if has_table:
-            score += 2.5
-        if has_cli_or_ref:
-            score += 1.5
-        if _ACTIONABLE_HEADING_RE.search(first_line):
-            score += 3.0
-        if _FLUFF_HEADING_RE.search(first_line) and not has_code and not has_table:
-            score -= 2.0
-        if idx == 0 and not first_line.startswith("## "):
-            score += 1.0  # concise lead summary
-        scored_sections.append((score, idx, sec_clean))
+    lit_anchors = extract_literal_anchors(task)
 
-    scored_sections.sort(key=lambda item: (-item[0], item[1]))
-    chosen: list[tuple[int, str]] = []
-    used_tokens = 0
-    for _, idx, sec_clean in scored_sections:
-        stoks = estimate_tokens(sec_clean)
-        left = remaining_budget - used_tokens
-        if stoks <= left:
-            chosen.append((idx, sec_clean))
-            used_tokens += stoks
-        elif (not chosen) or (left >= 180):
-            # Fill meaningful remaining budget cleanly instead of leaving large sections completely omitted
-            char_limit = max(320, left * 3)
-            chosen.append((idx, sec_clean[:char_limit].rstrip() + "\n... [trimmed for token budget]"))
-            used_tokens = remaining_budget
+    # Zone A: Fixed skeleton (SKILL.md preamble capped cleanly)
+    skeleton_chosen: list[tuple[int, str]] = []
+    skeleton_indices: set[int] = set()
+    skeleton_budget = min(280, max(120, int(token_budget) // 4))
+    skeleton_used = 0
+    for sec in sections:
+        if sec.level == 0:
+            fitted = fit_section_safely(sec, skeleton_budget - skeleton_used, q_terms, lit_anchors)
+            if fitted:
+                skeleton_chosen.append((sec.idx, fitted))
+                skeleton_indices.add(sec.idx)
+                skeleton_used += estimate_tokens(fitted)
+
+    # Zone C reservation: compact TOC (~75 tokens) when sections may be omitted
+    toc_reserve = 75 if len(sections) > len(skeleton_indices) + 1 else 0
+    zone_b_budget = max(120, int(token_budget) - fixed_tokens - skeleton_used - toc_reserve)
+
+    remaining_secs = [s for s in sections if s.idx not in skeleton_indices]
+    pre_scored: list[tuple[float, MarkdownSection]] = [
+        (score_section(sec, q_terms, lit_anchors), sec)
+        for sec in remaining_secs
+    ]
+    pre_scored.sort(key=lambda item: (-item[0], item[1].idx))
+
+    # P1-v2: Top-1 lightweight semantic scoring on top 20 candidate sections (balanced 4.5x boost)
+    enc = get_bge_encoder() if task.strip() else None
+    if enc is not None and pre_scored:
+        top_n = min(20, len(pre_scored))
+        sem_cands = [s for _, s in pre_scored[:top_n]]
+        sec_texts = [f"{s.heading_path}\n{s.body[:500]}" for s in sem_cands]
+        try:
+            is_multi = bool(getattr(enc, "is_native_multilingual", False))
+            q_for_enc = task if (is_multi or task.isascii()) else (translate_zh_to_english_query(task)[0] or task)
+            q_vec = _encode_query_cached(enc, q_for_enc)
+            s_vecs = _encode_sections_cached(enc, sec_texts)
+            updated_top: list[tuple[float, MarkdownSection]] = []
+            for (base_sc, sec), s_vec in zip(pre_scored[:top_n], s_vecs):
+                sem_cos = float(s_vec @ q_vec)
+                sem_bonus = (3.0 * max(0.0, sem_cos - 0.45)) if base_sc < 5.0 else 0.0
+                updated_top.append((base_sc + sem_bonus, sec))
+            scored_sections = sorted(updated_top + pre_scored[top_n:], key=lambda item: (-item[0], item[1].idx))
+        except Exception:
+            scored_sections = pre_scored
+    else:
+        scored_sections = pre_scored
+
+    zone_b_chosen: list[tuple[int, str]] = []
+    zone_b_indices: set[int] = set()
+    used_b = 0
+    for _, sec in scored_sections:
+        left = zone_b_budget - used_b
+        if left < 60:
             break
+        if sec.est_tokens <= left:
+            zone_b_chosen.append((sec.idx, sec.body))
+            zone_b_indices.add(sec.idx)
+            used_b += sec.est_tokens
+        else:
+            fitted = fit_section_safely(sec, left, q_terms, lit_anchors)
+            if fitted:
+                zone_b_chosen.append((sec.idx, fitted))
+                zone_b_indices.add(sec.idx)
+                used_b += estimate_tokens(fitted)
 
-    chosen.sort(key=lambda item: item[0])
-    brief_parts = [header_text, *[s for _, s in chosen]]
+    all_chosen = sorted([*skeleton_chosen, *zone_b_chosen], key=lambda item: item[0])
+    included_indices = skeleton_indices | zone_b_indices
+    omitted_sections = [s.heading_path for s in sections if s.idx not in included_indices]
+
+    brief_parts = [header_text, *[txt for _, txt in all_chosen]]
+    if omitted_sections:
+        toc_preview = ", ".join(omitted_sections[:12])
+        if len(omitted_sections) > 12:
+            toc_preview += f", ... (+{len(omitted_sections) - 12} more)"
+        brief_parts.append(
+            f'[Omitted sections — use read_skill_section(skill_id="{canonical_id}", section="<name>")]: {toc_preview}'
+        )
     if footer_text:
         brief_parts.append(footer_text)
+
     brief_md = "\n\n".join(part for part in brief_parts if part.strip())
     injected_tokens = estimate_tokens(brief_md)
     tokens_saved = max(0, full_tokens - injected_tokens)
@@ -241,4 +819,5 @@ def build_token_efficient_brief(
         "savings_pct": savings_pct,
         "verified_scripts": verified_scripts,
         "verified_references": verified_refs,
+        "omitted_sections": omitted_sections,
     }

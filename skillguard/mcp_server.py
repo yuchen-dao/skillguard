@@ -130,6 +130,32 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "required": ["target"],
         },
     },
+    {
+        "name": "read_skill_section",
+        "description": (
+            "Read a specific Markdown section from a vetted (A/B/C) skill by canonical skill_id and section name/path. "
+            "Strictly blocks D-tier quarantined skills and path traversal."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "skill_id": {
+                    "type": "string",
+                    "description": "Canonical skill ID or name from the brief's omitted sections TOC.",
+                },
+                "section": {
+                    "type": "string",
+                    "description": "Target section heading or breadcrumb path (e.g. 'CLI Reference / Advanced Flags').",
+                },
+                "max_tokens": {
+                    "type": "integer",
+                    "default": 1200,
+                    "description": "Maximum tokens to return (clamped server-side to [200, 2000]).",
+                },
+            },
+            "required": ["skill_id", "section"],
+        },
+    },
 ]
 
 
@@ -175,6 +201,12 @@ class SkillGuardMCPServer:
                 timeout_sec=int(args.get("timeout_sec", 15)),
                 apply_feedback=bool(args.get("apply_feedback", False)),
             )
+        if name == "read_skill_section":
+            return self.manager.read_skill_section(
+                skill_id=str(args["skill_id"]),
+                section=str(args["section"]),
+                max_tokens=int(args.get("max_tokens", 1200)),
+            )
         raise ValueError(f"Unknown tool: {name}")
 
     def handle_message(self, msg: dict[str, Any]) -> dict[str, Any] | None:
@@ -193,7 +225,7 @@ class SkillGuardMCPServer:
                 result: Any = {
                     "protocolVersion": proto,
                     "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "skillguard_engine", "version": "1.2.0"},
+                    "serverInfo": {"name": "skillguard_engine", "version": "1.3.0"},
                 }
             elif method == "ping":
                 result = {}

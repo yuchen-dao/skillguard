@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 import math
+from pathlib import Path
 import re
 
 from .bilingual_dict import (
@@ -11,6 +12,11 @@ from .bilingual_dict import (
     ZH_LIGHT_STOPWORDS,
     extract_zh_tech_expansions,
     translate_zh_to_english_query,
+)
+from .context_trimmer import (
+    extract_literal_anchors,
+    parse_markdown_sections,
+    score_section,
 )
 from .neural_bge import get_bge_encoder
 from .quality_grader import grade_intrinsic_quality
@@ -28,6 +34,15 @@ _ZH_PARTICLES = frozenset({
 _GENERIC_META_TOKENS = frozenset({
     "workflow", "workflows", "process", "system", "tool", "tools", "guide", "helper",
     "manager", "builder", "service", "step", "steps", "pipeline", "app", "application",
+})
+_GENERIC_LEAF_NO_BONUS = frozenset({
+    "start", "stop", "update", "web", "run", "init", "setup", "test", "help", "list",
+    "get", "set", "create", "delete", "config", "status", "oauth", "rest", "api",
+    "cli", "sdk", "doc", "docs", "overview", "examples", "example",
+})
+_UMBRELLA_LEAF_TERMS = frozenset({
+    "example", "examples", "sample", "samples", "template", "templates",
+    "starter", "starters", "demo", "demos", "cookbook", "showcase", "playground", "overview",
 })
 _ZH_BRIDGE_GENERIC_EN = frozenset({
     "group", "groups", "stage", "stages", "phase", "rule", "rules",
@@ -228,6 +243,7 @@ def select_candidates(
     enc = get_bge_encoder() if enable_neural_bge else None
     is_native_multi = bool(enc and getattr(enc, "is_native_multilingual", False))
     dense_query_text = raw_query if is_native_multi else en_query_for_bge
+    q_v = None
     if enc is not None and n_docs > 0 and dense_query_text.strip():
         backend_tag = getattr(enc, "backend_name", "bge")
         if n_docs <= max(35, rerank_pool):
@@ -256,6 +272,7 @@ def select_candidates(
                 bge_candidates_encoded = len(to_encode_idx)
 
             q_vec = enc.encode_texts([dense_query_text], is_query=True, max_length=128)[0]
+            q_v = q_vec
             for idx in pool_indices:
                 c_vecs = chunk_cache[f"{backend_tag}::{packages[idx]['path']}"]
                 sims = sorted((float(x) for x in (c_vecs @ q_vec)), reverse=True)
@@ -386,6 +403,8 @@ def select_candidates(
                 spec_en_hits = {t for t in (set(content_en_tokens) & lit_set) if t not in _GENERIC_META_TOKENS}
                 if d_cos < 0.56 and len(spec_en_hits) <= 1:
                     continue
+                if n_docs <= 15 and len(content_en_tokens) >= 5 and len(spec_en_hits) <= 2 and d_cos < 0.65:
+                    continue
 
         b_rank = bm25_ranks.get(i)
         d_rank = dense_ranks.get(i)
@@ -411,13 +430,17 @@ def select_candidates(
         leaf_parts = [p for p in re.split(r"[-_]+", leaf_raw) if len(p) >= 2 and p not in _GENERIC_META_TOKENS]
         specific_q = {t for t in (*literal_q_tokens, *bridge_tokens) if t not in _EN_STOPWORDS and t not in _GENERIC_META_TOKENS}
         leaf_bonus = 1.0
-        if leaf_raw in specific_q:
-            leaf_bonus = 1.22
-        elif leaf_parts and all(lp in (specific_q | set(alias_tokens)) for lp in leaf_parts):
-            leaf_bonus = 1.15
+        if leaf_raw not in _GENERIC_LEAF_NO_BONUS:
+            if leaf_raw in specific_q:
+                leaf_bonus = 1.22
+            elif leaf_parts and not all(lp in _GENERIC_LEAF_NO_BONUS for lp in leaf_parts) and all(
+                lp in (specific_q | set(alias_tokens)) for lp in leaf_parts
+            ):
+                leaf_bonus = 1.15
         relevance_score = float(score) * leaf_bonus
         final_score = relevance_score * q_weight if (not reasons and q_tier != "D") else relevance_score
         candidates.append({
+            "_pkg_idx": i,
             "path": pkg["path"],
             "score": round(final_score, 5),
             "relevance_score": round(relevance_score, 5),
@@ -437,6 +460,170 @@ def select_candidates(
             "related_packages": rel_map.get(pkg["path"], []),
             "collapsed_duplicates": [],
         })
+
+    # P1-2 Stage C: Top-K Full-Document Section Max-Pooling + Literal Anchor Boost + Sibling Diff Rerank
+    lit_anchors = extract_literal_anchors(raw_query)
+    q_terms_for_sec = {t for t in (*ascii_q_tokens, *bridge_tokens) if t not in _EN_STOPWORDS and len(t) >= 2}
+    if candidates:
+        candidates.sort(key=lambda item: (-item["score"], item["quality_tier"], item["path"]))
+        top_k_cands = [c for c in candidates if not c["review_reasons"] and c["quality_tier"] != "D"][:12]
+        sec_cache: dict[str, list] = catalog.setdefault("_p1_sections_cache", {})
+
+        for c in top_k_cands:
+            pidx = c["_pkg_idx"]
+            pkg = packages[pidx]
+            pkg_path = pkg["path"]
+            secs = sec_cache.get(pkg_path)
+            if secs is None:
+                abs_p = pkg.get("abs_path")
+                raw_md = ""
+                if abs_p:
+                    tp = Path(abs_p)
+                    md_fp = tp if tp.is_file() else (tp / "SKILL.md")
+                    if md_fp.is_file():
+                        try:
+                            raw_md = md_fp.read_text("utf-8-sig", errors="replace")
+                        except OSError:
+                            raw_md = ""
+                if raw_md:
+                    secs = parse_markdown_sections(raw_md)
+                else:
+                    # Fallback for in-memory/mock catalogs without abs_path on disk
+                    ctx_chunks = list((pkg["assessment"].get("context_profile") or {}).get("doc_chunks") or [])
+                    secs = parse_markdown_sections("\n\n".join(f"## Section {k+1}\n{ch}" for k, ch in enumerate(ctx_chunks)))
+                sec_cache[pkg_path] = secs
+
+            if not secs:
+                continue
+
+            # Score all sections (including post-chunk-6 tail) by literal anchors + query terms
+            scored_secs = sorted(
+                ((score_section(s, q_terms_for_sec, lit_anchors), s) for s in secs),
+                key=lambda x: (-x[0], x[1].idx),
+            )
+            top_secs = [s for _, s in scored_secs[:6]]
+
+            # Literal anchor coverage boost across full document sections
+            full_sec_text = "\n".join(f"{s.heading_path}\n{s.body}" for s in secs).casefold()
+            lit_hits = sum(1 for a in lit_anchors if a in full_sec_text) if lit_anchors else 0
+            if lit_anchors and lit_hits > 0:
+                lit_ratio = lit_hits / len(lit_anchors)
+                c["score"] = round(c["score"] * (1.0 + 0.14 * lit_ratio), 5)
+
+            # Section-level BGE MaxSim over top 6 query-relevant sections (breaks doc_chunks[:6] blind spot)
+            if enc is not None and dense_query_text.strip() and top_secs and len(secs) > 6:
+                sec_vec_cache: dict[str, object] = catalog.setdefault("_p1_sec_vec_cache", {})
+                backend_tag = getattr(enc, "backend_name", "bge")
+                uncached_secs = [s for s in top_secs if f"{backend_tag}::{pkg_path}::{s.idx}" not in sec_vec_cache]
+                if uncached_secs:
+                    new_vecs = enc.encode_texts(
+                        [f"{s.heading_path}\n{s.body[:600]}" for s in uncached_secs],
+                        is_query=False,
+                        max_length=160,
+                    )
+                    for s, vec in zip(uncached_secs, new_vecs):
+                        sec_vec_cache[f"{backend_tag}::{pkg_path}::{s.idx}"] = vec
+                s_sims = sorted(
+                    (float(sec_vec_cache[f"{backend_tag}::{pkg_path}::{s.idx}"] @ q_v) for s in top_secs),
+                    reverse=True,
+                )
+                sec_max_sim = 0.78 * s_sims[0] + 0.22 * (s_sims[1] if len(s_sims) > 1 else s_sims[0])
+                orig_sim = float(dense_scores.get(pidx, 0.0))
+                if sec_max_sim > orig_sim + 0.02:
+                    gain = min(0.18, (sec_max_sim - orig_sim) * 0.9)
+                    c["score"] = round(c["score"] * (1.0 + gain), 5)
+
+        # Sibling Diff Rerank (remove shared repo/ecosystem common factors)
+        eco_groups: dict[str, list[dict]] = defaultdict(list)
+        for c in top_k_cands:
+            p = c["path"]
+            if "/" in p:
+                eco_groups[p.rsplit("/", 1)[0]].append(c)
+            elif "__" in p:
+                eco_groups[p.rsplit("__", 1)[0]].append(c)
+        # Fallback to top-level repo root if parent dir has < 2 siblings
+        for c in top_k_cands:
+            p = c["path"]
+            if "/" in p:
+                parent = p.rsplit("/", 1)[0]
+                root_key = p.split("/", 1)[0]
+                if len(eco_groups[parent]) < 2 and root_key != parent:
+                    eco_groups[root_key].append(c)
+            elif "__" in p:
+                parent = p.rsplit("__", 1)[0]
+                root_key = p.split("__", 1)[0]
+                if len(eco_groups[parent]) < 2 and root_key != parent:
+                    eco_groups[root_key].append(c)
+
+        for eco_key, siblings in eco_groups.items():
+            if len(siblings) < 2:
+                continue
+            repo_tokens = set(_tokenize(eco_key))
+            tok_df: Counter[str] = Counter()
+            for sib in siblings:
+                leaf = sib["path"].rsplit("/", 1)[-1].rsplit("__", 1)[-1]
+                purpose_txt = sib.get("purpose") or ""
+                tok_df.update(set(_tokenize(f"{leaf} {purpose_txt}")))
+            thresh = max(2, int(len(siblings) * 0.6))
+            common_factors = repo_tokens | {t for t, cnt in tok_df.items() if cnt >= thresh}
+            diff_terms = (q_terms_for_sec - common_factors - _EN_STOPWORDS - _GENERIC_META_TOKENS) | lit_anchors
+            if not diff_terms:
+                continue
+
+            any_diff_hit = False
+            no_diff_sibs: list[dict] = []
+            for sib in siblings:
+                pidx = sib["_pkg_idx"]
+                leaf = sib["path"].rsplit("/", 1)[-1].rsplit("__", 1)[-1]
+                headings_txt = " ".join((packages[pidx]["assessment"].get("context_profile") or {}).get("headings", []))
+                unique_leaf = set(_tokenize(leaf)) - common_factors
+                unique_heads = set(_tokenize(headings_txt)) - common_factors
+                leaf_hits = len(unique_leaf & diff_terms)
+                head_hits = len(unique_heads & diff_terms)
+                if leaf_hits > 0:
+                    any_diff_hit = True
+                    mult = min(1.24, 1.0 + 0.14 * leaf_hits + 0.04 * head_hits)
+                    sib["score"] = round(sib["score"] * mult, 5)
+                elif head_hits > 0:
+                    any_diff_hit = True
+                    mult = min(1.10, 1.0 + 0.04 * head_hits)
+                    sib["score"] = round(sib["score"] * mult, 5)
+                else:
+                    no_diff_sibs.append(sib)
+                if (set(_tokenize(leaf)) & _UMBRELLA_LEAF_TERMS) and not (set(_tokenize(leaf)) & diff_terms):
+                    sib["score"] = round(sib["score"] * 0.92, 5)
+
+            if any_diff_hit:
+                for sib in no_diff_sibs:
+                    sib["score"] = round(sib["score"] * 0.90, 5)
+
+        # P1-v2: Top-K Unmentioned Specialization Penalty (cross-repo & intra-repo)
+        q_and_bridge = q_terms_for_sec | lit_anchors | set(alias_tokens)
+        if q_and_bridge and len(top_k_cands) >= 2:
+            leaf_covs: list[tuple[dict, float, set[str]]] = []
+            for c in top_k_cands:
+                leaf = c["path"].rsplit("/", 1)[-1].rsplit("__", 1)[-1]
+                leaf_terms = set(_tokenize(leaf)) - _EN_STOPWORDS - _GENERIC_META_TOKENS - _GENERIC_LEAF_NO_BONUS
+                cov = (len(leaf_terms & q_and_bridge) / len(leaf_terms)) if leaf_terms else 0.0
+                unmentioned = leaf_terms - q_and_bridge
+                leaf_covs.append((c, cov, unmentioned))
+            penalties: dict[str, float] = {}
+            for c, cov, unmentioned in leaf_covs:
+                if not unmentioned:
+                    continue
+                if any(
+                    other is not c
+                    and other_cov >= cov + 0.35
+                    and other["score"] >= c["score"] * 0.85
+                    for other, other_cov, _ in leaf_covs
+                ):
+                    penalties[c["path"]] = 0.88
+            for c in top_k_cands:
+                if c["path"] in penalties:
+                    c["score"] = round(c["score"] * penalties[c["path"]], 5)
+
+        for c in candidates:
+            c.pop("_pkg_idx", None)
 
     candidates.sort(key=lambda item: (-item["score"], item["quality_tier"], item["path"]))
 

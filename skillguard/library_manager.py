@@ -10,7 +10,14 @@ import shutil
 import time
 
 from .bilingual_dict import resolve_cedict_path
-from .context_trimmer import build_token_efficient_brief
+from .context_trimmer import (
+    build_token_efficient_brief,
+    collect_skill_sections,
+    estimate_tokens,
+    extract_literal_anchors,
+    fit_section_safely,
+    parse_markdown_sections,
+)
 from .engine import ProgressiveEvaluationPipeline, assess_skill
 from .llm_refiner import is_llm_configured
 from .neural_bge import get_encoder_status
@@ -200,6 +207,7 @@ class SkillLibraryManager:
                             pkg["assessment"],
                             task=task,
                             token_budget=token_budget,
+                            skill_id=cand["path"],
                         )
                         if brief["allowed"]:
                             local_matches.append({
@@ -253,6 +261,7 @@ class SkillLibraryManager:
                     cand["assessment"],
                     task=task,
                     token_budget=token_budget,
+                    skill_id=cand["path"],
                 )
                 if brief["allowed"]:
                     vetted_online.append({
@@ -455,6 +464,136 @@ class SkillLibraryManager:
                     notes=f"Tier-3 sandbox {probe['mode']} verification ({verdict})",
                 )
         return probe
+
+    def read_skill_section(
+        self,
+        skill_id: str,
+        section: str,
+        *,
+        max_tokens: int = 1200,
+    ) -> dict:
+        """Read a specific Markdown section from a vetted (A/B/C) skill in library/quarantine/extra_dirs.
+
+        Enforces 4 security guards:
+        1. Whitelist ID check (blocks path traversal '..', '~', '\\x00', drive letters, backslashes).
+        2. Physical path containment (resolved path must stay inside allowed roots).
+        3. Mandatory security audit check (blocks D/F-tier without leaking content or TOC).
+        4. Fence/table-safe fitting within clamped max_tokens [200, 2000].
+        """
+        sid = (skill_id or "").strip()
+        if (
+            not sid
+            or "\x00" in sid
+            or ".." in sid
+            or "\\" in sid
+            or ":" in sid
+            or sid.startswith(("~", "/"))
+        ):
+            return {
+                "status": "invalid_id",
+                "skill_id": skill_id,
+                "reason": "skill_id must be a canonical skill ID without path traversal or raw filesystem paths.",
+            }
+
+        allowed_roots = [self.library_dir, self.quarantine_dir, *self.extra_dirs]
+        resolved_target: Path | None = None
+        for root in allowed_roots:
+            if not root.exists():
+                continue
+            cand = root / sid
+            if cand.exists():
+                resolved_target = cand
+                break
+        if resolved_target is None:
+            cat = self._scan_local_roots(enable_semantic_views=False)
+            for pkg in cat["packages"]:
+                p_path = pkg["path"]
+                leaf = p_path.rsplit("/", 1)[-1]
+                name = (pkg["assessment"].get("name") or "").strip()
+                if sid in {p_path, leaf, name}:
+                    resolved_target = Path(pkg["abs_path"])
+                    break
+
+        if resolved_target is None or not resolved_target.exists():
+            return {
+                "status": "not_found_skill",
+                "skill_id": skill_id,
+                "reason": "Skill ID not found in local library, quarantine, or configured extra_dirs.",
+            }
+
+        resolved_real = resolved_target.resolve()
+        if not any(resolved_real.is_relative_to(r.resolve()) for r in allowed_roots if r.exists()):
+            return {
+                "status": "invalid_id",
+                "skill_id": skill_id,
+                "reason": "Path containment check failed (symlink escape blocked).",
+            }
+
+        rep = assess_skill(resolved_real)
+        tier = rep.get("quality_tier") or "D"
+        if tier == "D" or rep.get("review_reasons"):
+            return {
+                "status": "blocked",
+                "skill_id": skill_id,
+                "grade": "D",
+                "reason": "Skill is quarantined due to security/integrity risks and cannot be read.",
+            }
+
+        md_file = resolved_real if resolved_real.is_file() else (resolved_real / "SKILL.md")
+        if not md_file.is_file():
+            return {
+                "status": "not_found_skill",
+                "skill_id": skill_id,
+                "reason": "SKILL.md not found for the resolved skill.",
+            }
+
+        sections, _ = collect_skill_sections(resolved_real, rep)
+        req = (section or "").strip().casefold()
+        matched = None
+        for sec in sections:
+            if sec.heading_path.casefold() == req or sec.heading.casefold() == req:
+                matched = sec
+                break
+        if matched is None and req:
+            partial = [
+                sec for sec in sections
+                if req in sec.heading_path.casefold() or req in sec.heading.casefold()
+            ]
+            if partial:
+                partial.sort(key=lambda s: (len(s.heading_path), s.idx))
+                matched = partial[0]
+
+        if matched is None:
+            return {
+                "status": "not_found",
+                "skill_id": skill_id,
+                "requested": section,
+                "available_sections": [s.heading_path for s in sections],
+            }
+
+        clamped_budget = max(200, min(2000, int(max_tokens)))
+        if matched.est_tokens <= clamped_budget:
+            content = matched.body
+            truncated = False
+        else:
+            fitted = fit_section_safely(
+                matched,
+                clamped_budget,
+                set(),
+                extract_literal_anchors(section),
+            )
+            content = fitted if fitted else matched.body[: clamped_budget * 3]
+            truncated = True
+
+        return {
+            "status": "ok",
+            "skill_id": skill_id,
+            "grade": tier,
+            "section": matched.heading_path,
+            "content": content,
+            "est_tokens": estimate_tokens(content),
+            "truncated": truncated,
+        }
 
     def get_status(self) -> dict:
         cat = self._scan_local_roots(enable_semantic_views=False)

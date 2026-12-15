@@ -214,6 +214,7 @@ class SkillGuardPluginTests(unittest.TestCase):
                     "record_skill_outcome",
                     "library_status",
                     "verify_skill_sandbox",
+                    "read_skill_section",
                 },
             )
             self.assertFalse(st_resp["result"]["isError"])

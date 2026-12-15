@@ -5,7 +5,7 @@ from __future__ import annotations
 TIER_META: dict[str, tuple[str, float, tuple[int, int]]] = {
     "A": ("verified_high_substance", 1.012, (85, 100)),
     "B": ("grounded_usable", 1.000, (65, 84)),
-    "C": ("low_substance_or_fragile", 0.945, (40, 64)),
+    "C": ("low_substance_or_fragile", 0.880, (40, 64)),
     "D": ("defective_or_high_risk", 0.0, (0, 39)),
 }
 
