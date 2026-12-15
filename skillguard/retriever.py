@@ -297,9 +297,10 @@ def select_candidates(
         and any(ch.isalpha() for ch in t)
         and len(t) >= 2
     ]
+    has_zh_chars = bool(re.search(r"[\u3400-\u9fff]", raw_query))
     enforce_abstention_gate = bool(
         (enable_neural_bge and dense_scores and (len(content_en_tokens) >= 4 or len(content_zh_pairs) >= 3))
-        or (n_docs <= 15 and primary_anchors)
+        or (n_docs <= 15 and (primary_anchors or len(content_zh_pairs) >= 3 or has_zh_chars))
     )
     anchor_list = [str(a).casefold() for a in (primary_anchors or ()) if str(a).strip()]
     lead_anchor = anchor_list[0] if anchor_list else ""
@@ -403,7 +404,7 @@ def select_candidates(
                 spec_en_hits = {t for t in (set(content_en_tokens) & lit_set) if t not in _GENERIC_META_TOKENS}
                 if d_cos < 0.56 and len(spec_en_hits) <= 1:
                     continue
-                if n_docs <= 15 and len(content_en_tokens) >= 5 and len(spec_en_hits) <= 2 and d_cos < 0.65:
+                if dense_scores and n_docs <= 15 and len(content_en_tokens) >= 5 and len(spec_en_hits) <= 2 and d_cos < 0.65:
                     continue
 
         b_rank = bm25_ranks.get(i)
