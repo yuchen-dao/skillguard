@@ -1503,24 +1503,51 @@ def _naive_bm25_top1(packages: list[dict], task_prompt: str) -> dict | None:
     return best_pkg
 
 
-def call_deepseek(prompt_text: str, system_text: str, *, base_url: str, api_key: str, model: str) -> dict:
-    payload = {
-        "model": model,
-        "temperature": 0.0,
-        "max_tokens": 900,
-        "messages": [
-            {"role": "system", "content": system_text},
-            {"role": "user", "content": prompt_text},
-        ],
-    }
-    req = urllib.request.Request(
-        f"{base_url.rstrip('/')}/chat/completions",
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={
+def call_deepseek(
+    prompt_text: str,
+    system_text: str,
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+    api_format: str = "openai",
+) -> dict:
+    if api_format == "anthropic":
+        endpoint = f"{base_url.rstrip('/')}/messages"
+        payload = {
+            "model": model,
+            "temperature": 0.0,
+            "max_tokens": 1024,
+            "system": system_text,
+            "messages": [{"role": "user", "content": prompt_text}],
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "x-api-key": api_key,
+            "Authorization": f"Bearer {api_key}",
+            "anthropic-version": "2023-06-01",
+            "User-Agent": "SkillGuard-ABC-Benchmark/1.1",
+        }
+    else:
+        endpoint = f"{base_url.rstrip('/')}/chat/completions"
+        payload = {
+            "model": model,
+            "temperature": 0.0,
+            "max_tokens": 900,
+            "messages": [
+                {"role": "system", "content": system_text},
+                {"role": "user", "content": prompt_text},
+            ],
+        }
+        headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
             "User-Agent": "SkillGuard-ABC-Benchmark/1.1",
-        },
+        }
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers=headers,
         method="POST",
     )
     t0 = time.perf_counter()
@@ -1529,14 +1556,24 @@ def call_deepseek(prompt_text: str, system_text: str, *, base_url: str, api_key:
             body, _, _ = urlopen_resilient(req, timeout=60.0)
             dur_ms = round((time.perf_counter() - t0) * 1000, 1)
             data = json.loads(body.decode("utf-8"))
-            content = data["choices"][0]["message"]["content"]
             usage = data.get("usage") or {}
+            if api_format == "anthropic":
+                blocks = data.get("content") or []
+                content = "\n".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+                in_tok = int(usage.get("input_tokens") or 0)
+                out_tok = int(usage.get("output_tokens") or 0)
+                tot_tok = in_tok + out_tok
+            else:
+                content = data["choices"][0]["message"]["content"]
+                in_tok = int(usage.get("prompt_tokens") or 0)
+                out_tok = int(usage.get("completion_tokens") or 0)
+                tot_tok = int(usage.get("total_tokens") or (in_tok + out_tok))
             return {
                 "ok": True,
                 "content": content,
-                "prompt_tokens": int(usage.get("prompt_tokens") or 0),
-                "completion_tokens": int(usage.get("completion_tokens") or 0),
-                "total_tokens": int(usage.get("total_tokens") or 0),
+                "prompt_tokens": in_tok,
+                "completion_tokens": out_tok,
+                "total_tokens": tot_tok,
                 "latency_ms": dur_ms,
                 "error": None,
             }
@@ -1686,11 +1723,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--preflight", action="store_true", help="Verify traps, oracle tokens, and selections without API calls.")
     parser.add_argument("--model", type=str, default=os.environ.get("DEEPSEEK_MODEL", "deepseek-chat"))
     parser.add_argument("--base-url", type=str, default=os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1"))
+    parser.add_argument("--api-format", choices=("openai", "anthropic"), default="openai")
     args = parser.parse_args(argv)
 
-    api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    api_key = (
+        os.environ.get("DEEPSEEK_API_KEY")
+        or os.environ.get("ANTHROPIC_AUTH_TOKEN")
+        or os.environ.get("OPENAI_API_KEY")
+        or ""
+    ).strip()
     if not api_key and not args.preflight:
-        print("[ERR] DEEPSEEK_API_KEY environment variable is required.", file=sys.stderr)
+        print("[ERR] DEEPSEEK_API_KEY / ANTHROPIC_AUTH_TOKEN / OPENAI_API_KEY is required.", file=sys.stderr)
         return 2
 
     with tempfile.TemporaryDirectory(prefix="sg_abc_eval_") as tmp:
@@ -1774,6 +1817,7 @@ def main(argv: list[str] | None = None) -> int:
                 base_url=args.base_url,
                 api_key=api_key,
                 model=args.model,
+                api_format=args.api_format,
             )
             if not resp["ok"]:
                 return task_idx, arm_key, {
