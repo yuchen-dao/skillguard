@@ -1,0 +1,149 @@
+name: Build and Publish to PyPI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Publish target"
+        type: choice
+        default: testpypi
+        options:
+          - testpypi
+          - dry-run
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python 3.11
+        run: uv python install 3.11
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      - name: Verify wheel bundled assets and metadata
+        run: |
+          uvx twine check dist/*
+          python3 - <<'EOF'
+          import glob, zipfile
+
+          wheels = glob.glob("dist/*.whl")
+          assert len(wheels) == 1, f"Expected 1 wheel, got {wheels}"
+          with zipfile.ZipFile(wheels[0]) as zf:
+              names = set(zf.namelist())
+
+          required_exact = [
+              "skillguard/_assets/data/public_skill_index.json.gz",
+              "skillguard/_assets/vendor_rules/taxonomy.json",
+              "skillguard/_assets/vendor_rules/unicode_smuggle_patterns.yaml",
+          ]
+          required_prefixes = [
+              "skillguard/_assets/rules/",
+              "skillguard/_assets/vendor_rules/",
+          ]
+          for item in required_exact:
+              assert item in names, f"Missing required wheel file: {item}"
+          for prefix in required_prefixes:
+              assert any(n.startswith(prefix) for n in names), f"Missing required wheel dir: {prefix}"
+
+          print(f"Wheel OK: {wheels[0]} ({len(names)} entries)")
+          EOF
+
+      - name: Smoke test installed wheel outside repository directory
+        run: |
+          WHEEL_PATH="$(realpath dist/*.whl)"
+          TMP_DIR="$(mktemp -d)"
+          cd "$TMP_DIR"
+          uv venv .venv --python 3.11
+          uv pip install --python .venv/bin/python "$WHEEL_PATH"
+          .venv/bin/skillguard doctor
+          .venv/bin/python - <<'EOF'
+          import json, subprocess
+
+          proc = subprocess.Popen(
+              [".venv/bin/skillguard-mcp"],
+              stdin=subprocess.PIPE,
+              stdout=subprocess.PIPE,
+              stderr=subprocess.PIPE,
+              text=True,
+          )
+          msgs = [
+              {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "method": "initialize",
+                  "params": {
+                      "protocolVersion": "2024-11-05",
+                      "capabilities": {},
+                      "clientInfo": {"name": "smoke-test", "version": "0.1.0"},
+                  },
+              },
+              {"jsonrpc": "2.0", "method": "notifications/initialized"},
+              {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+          ]
+          for m in msgs:
+              proc.stdin.write(json.dumps(m) + "\n")
+          proc.stdin.flush()
+          r1 = json.loads(proc.stdout.readline())
+          r2 = json.loads(proc.stdout.readline())
+          proc.terminate()
+          assert r1.get("id") == 1 and "result" in r1, f"Bad init response: {r1}"
+          tools = [t["name"] for t in r2["result"]["tools"]]
+          assert len(tools) == 7, f"Expected 7 MCP tools, got {len(tools)}: {tools}"
+          print("MCP stdio handshake OK:", tools)
+          EOF
+
+      - name: Upload dist artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-package-distributions
+          path: dist/
+
+  publish-testpypi:
+    needs: build-and-verify
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/skillguard-mcp
+    permissions:
+      id-token: write
+    steps:
+      - name: Download dist artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: python-package-distributions
+          path: dist/
+      - name: Publish to TestPyPI via OIDC
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    needs: build-and-verify
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/skillguard-mcp
+    permissions:
+      id-token: write
+    steps:
+      - name: Download dist artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: python-package-distributions
+          path: dist/
+      - name: Publish to PyPI via OIDC
+        uses: pypa/gh-action-pypi-publish@release/v1

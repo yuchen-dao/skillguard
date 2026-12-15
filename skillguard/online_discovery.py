@@ -146,6 +146,8 @@ def prioritize_skill_files(rel_files: list[str], doc_text: str = "", cap: int = 
 
 def default_public_index_path() -> Path | None:
     """Resolve user-updated snapshot in ~/.skillguard/ or package-bundled data/public_skill_index.json.gz."""
+    from .paths import resolve_asset_path
+
     candidates = [
         Path(os.environ["SKILLGUARD_HOME"]) / "public_skill_index.json.gz" if os.environ.get("SKILLGUARD_HOME") else None,
         Path.home() / ".skillguard" / "public_skill_index.json.gz",
@@ -154,6 +156,12 @@ def default_public_index_path() -> Path | None:
     for cand in candidates:
         if cand is not None and cand.is_file():
             return cand
+    try:
+        bundled = resolve_asset_path("data/public_skill_index.json.gz")
+        if bundled.is_file():
+            return bundled
+    except FileNotFoundError:
+        pass
     return None
 
 

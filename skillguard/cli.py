@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
-from .engine import ProgressiveEvaluationPipeline, assess_skill
+from . import __version__
+from .engine import ProgressiveEvaluationPipeline, assess_skill, VENDOR_RULES_DIR
 from .library_manager import SkillLibraryManager
-from .mcp_server import SkillGuardMCPServer
+from .mcp_server import SkillGuardMCPServer, main as mcp_main
+from .online_discovery import default_public_index_path
+from .paths import get_cache_dir, resolve_asset_path
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -61,6 +65,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("status", help="Show local curated library health and model/online readiness.")
     sub.add_parser("serve-mcp", help="Run the Stdio MCP JSON-RPC 2.0 server.")
+    sub.add_parser("mcp", help="Run the Stdio MCP JSON-RPC 2.0 server (alias for serve-mcp).")
+    sub.add_parser("doctor", help="Check packaged assets, writable cache dir, and runtime environment.")
 
     args = parser.parse_args(argv)
 
@@ -107,11 +113,31 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
 
-    mgr = SkillLibraryManager()
+    if args.command in {"serve-mcp", "mcp"}:
+        return mcp_main()
 
-    if args.command == "serve-mcp":
-        SkillGuardMCPServer(mgr).serve_stdio()
+    if args.command == "doctor":
+        snap_path = default_public_index_path()
+        try:
+            rules_path = resolve_asset_path("rules/AGENTS.md")
+        except FileNotFoundError:
+            rules_path = None
+        cache_dir = get_cache_dir()
+        diag = {
+            "version": __version__,
+            "python": sys.version.split()[0],
+            "snapshot_path": str(snap_path) if snap_path else None,
+            "snapshot_exists": bool(snap_path and snap_path.is_file()),
+            "vendor_rules_dir": str(VENDOR_RULES_DIR),
+            "vendor_rules_exists": VENDOR_RULES_DIR.is_dir(),
+            "rules_asset_path": str(rules_path) if rules_path else None,
+            "cache_dir": str(cache_dir),
+            "github_token_configured": bool(os.environ.get("SKILLGUARD_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")),
+        }
+        print(json.dumps(diag, ensure_ascii=False, indent=2))
         return 0
+
+    mgr = SkillLibraryManager()
 
     if args.command == "status":
         print(json.dumps(mgr.get_status(), ensure_ascii=False, indent=2))

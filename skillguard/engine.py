@@ -46,10 +46,24 @@ from .static_scanner import (
 )
 from .tree_discovery import discover_package_tree, is_link_or_junction
 
+from .paths import resolve_asset_path
+
 SCHEMA_VERSION = 4
 PIPELINE_VERSION = "1.0-skillguard-plugin"
 PKG_ROOT = Path(__file__).resolve().parent.parent
-VENDOR_RULES_DIR = PKG_ROOT / "vendor_rules"
+
+
+def _resolve_vendor_rules_dir() -> Path:
+    dev = PKG_ROOT / "vendor_rules"
+    if dev.is_dir():
+        return dev
+    try:
+        return resolve_asset_path("vendor_rules")
+    except FileNotFoundError:
+        return dev
+
+
+VENDOR_RULES_DIR = _resolve_vendor_rules_dir()
 
 LINK_RE = re.compile(r"\[[^\]\n]*\]\(([^()\s]+)\)|`((?:\./)?(?:scripts|references|assets)/[\w./-]+\.[\w]+)`")
 
