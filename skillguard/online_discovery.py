@@ -66,6 +66,14 @@ _GENERIC_TECH_TERMS = frozenset({
 _SECONDARY_FRAMEWORK_TERMS = frozenset({
     "react", "python", "typescript", "javascript", "node", "nodejs", "js", "ts", "yaml", "json", "sql", "postgres", "postgresql",
 })
+_UMBRELLA_LEAF_TERMS = frozenset({
+    "example", "examples", "sample", "samples", "template", "templates",
+    "starter", "starters", "demo", "demos", "cookbook", "showcase", "playground",
+})
+_PLATFORM_PREFIX_TOKENS = frozenset({
+    "expo", "eas", "vercel", "nextjs", "huggingface", "anthropic", "claude",
+    "flutter", "swift", "ios", "android", "react-native",
+})
 
 _MAX_FILES_PER_SKILL = 35
 _MAX_BYTES_PER_FILE = 512_000
@@ -160,13 +168,17 @@ def _prefix_priority(prefix: str) -> tuple[int, str]:
     return (1, p)
 
 
+def _has_alpha_and_not_pure_number(tok: str) -> bool:
+    return bool(tok) and len(tok) >= 2 and any(ch.isalpha() for ch in tok) and not re.fullmatch(r"\d+(?:\.\d+)*", tok)
+
+
 def _extract_query_components(task: str, keywords: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
-    """Return ordered (core_technical_tokens, alias_tokens) with Chinese filler verbs stripped."""
+    """Return ordered (core_technical_tokens, alias_tokens) with Chinese filler verbs & pure numbers stripped."""
     raw = " ".join([task, *keywords]).strip()
     en_tokens = [
         w
         for w in re.findall(r"[a-z0-9][a-z0-9_-]*", raw.casefold())
-        if w not in _EN_STOP and len(w) >= 2
+        if w not in _EN_STOP and _has_alpha_and_not_pure_number(w)
     ]
 
     zh_tech_hits = extract_zh_tech_expansions(raw)
@@ -175,7 +187,7 @@ def _extract_query_components(task: str, keywords: tuple[str, ...] = ()) -> tupl
     for _, terms in zh_tech_hits:
         for t in terms:
             tl = t.casefold()
-            if tl not in _EN_STOP and tl not in zh_tech_tokens:
+            if tl not in _EN_STOP and tl not in zh_tech_tokens and _has_alpha_and_not_pure_number(tl):
                 zh_tech_tokens.append(tl)
 
     _, pairs = translate_zh_to_english_query(raw)
@@ -186,7 +198,7 @@ def _extract_query_components(task: str, keywords: tuple[str, ...] = ()) -> tupl
         added = 0
         for g in glosses[:4]:
             for w in re.findall(r"[a-z0-9]+", g.casefold()):
-                if w not in _EN_STOP and len(w) >= 2 and w not in cedict_tokens:
+                if w not in _EN_STOP and _has_alpha_and_not_pure_number(w) and w not in cedict_tokens:
                     cedict_tokens.append(w)
                     added += 1
                     if added >= 2:
@@ -198,9 +210,56 @@ def _extract_query_components(task: str, keywords: tuple[str, ...] = ()) -> tupl
     aliases: list[str] = []
     for tok in core:
         for al in DOMAIN_ALIASES.get(tok, ()):
-            if al not in core and al not in aliases:
+            if al not in core and al not in aliases and _has_alpha_and_not_pure_number(al):
                 aliases.append(al)
     return core, aliases
+
+
+def _is_strong_snapshot_match(
+    cand: dict,
+    primary_anchors: list[str],
+    query_tokens: set[str],
+) -> bool:
+    """Return True only if snapshot hit cleanly covers primary anchor and isn't an umbrella/foreign-platform container."""
+    if not primary_anchors:
+        return False
+    anchor = primary_anchors[0].casefold()
+    leaf = str(cand.get("leaf") or cand.get("name") or "").casefold()
+    leaf_tokens = set(_split_subtokens(leaf))
+    meta_tokens = set(_split_subtokens(
+        f"{cand.get('name', '')} {cand.get('description', '')} {cand.get('headings', '')}"
+    ))
+
+    if anchor in leaf_tokens or anchor in leaf:
+        return True
+
+    matched_prim = meta_tokens & set(primary_anchors)
+    if anchor not in meta_tokens and len(matched_prim) < min(2, len(primary_anchors)):
+        return False
+
+    is_umbrella = bool(leaf_tokens & _UMBRELLA_LEAF_TERMS)
+    foreign_platforms = (leaf_tokens & _PLATFORM_PREFIX_TOKENS) - query_tokens
+    if is_umbrella or foreign_platforms:
+        return False
+    return True
+
+
+def _score_repo_metadata(repo: dict, anchor: str) -> tuple:
+    """Rank GitHub repository search candidates prior to zip download."""
+    full_name = str(repo.get("full_name") or "").casefold()
+    owner, _, name = full_name.partition("/")
+    desc = str(repo.get("description") or "").casefold()
+    topics = {str(t).casefold() for t in (repo.get("topics") or [])}
+
+    anchor_in_owner_or_name = int(bool(anchor) and (anchor in owner or anchor in name))
+    skill_signal = int(
+        any(k in name for k in ("skill", "skills", "claude", "agent"))
+        or bool(topics & {"claude-skills", "agent-skills", "skills", "mcp", "claude-code"})
+        or ("skill" in desc and ("agent" in desc or "claude" in desc))
+    )
+    not_archived = int(not repo.get("archived", False))
+    stars = min(int(repo.get("stargazers_count") or 0), 5000)
+    return (not_archived, anchor_in_owner_or_name, skill_signal, stars)
 
 
 def build_github_queries(task: str, keywords: tuple[str, ...] = ()) -> list[str]:
@@ -895,7 +954,7 @@ class OnlineSkillSearcher:
             w
             for q in queries
             for w in _split_subtokens(q)
-            if w not in _EN_STOP and len(w) >= 2
+            if w not in _EN_STOP and _has_alpha_and_not_pure_number(w)
         } | set(core_tokens)
         alias_set = set(alias_tokens)
         all_match_terms = q_terms | alias_set
@@ -903,9 +962,10 @@ class OnlineSkillSearcher:
         primary_anchors = [
             t
             for t in core_tokens
-            if t not in _GENERIC_TECH_TERMS and t not in _SECONDARY_FRAMEWORK_TERMS and len(t) >= 2
+            if t not in _GENERIC_TECH_TERMS and t not in _SECONDARY_FRAMEWORK_TERMS and _has_alpha_and_not_pure_number(t)
         ]
         anchor_terms = (q_terms - _GENERIC_TECH_TERMS - _SECONDARY_FRAMEWORK_TERMS) | set(primary_anchors)
+        query_norm_tokens = {t.casefold() for t in (*core_tokens, *q_terms, *alias_set)}
 
         candidate_targets: list[tuple[float, str, str, str, str, list[dict]]] = []
         errors: list[str] = []
@@ -960,105 +1020,152 @@ class OnlineSkillSearcher:
                         if hits > 0 and (not anchor_terms or (toks & anchor_terms)):
                             candidate_targets.append((float(hits), owner, repo, branch, pref, tree))
 
-        # Check whether snapshot hits actually cover the leading primary anchor cleanly
+        # Check whether snapshot hits cleanly cover the leading primary anchor (excluding umbrella/foreign-platform containers)
         snap_by_key: dict[tuple[str, str, str], set[str]] = {}
+        snap_meta_by_key: dict[tuple[str, str, str], dict] = {}
         if snapshot is not None:
             for e in snapshot.get("skills") or []:
                 pref = str(e.get("prefix") or "")
-                meta_txt = f"{e.get('name', '')} {PurePosixPath(pref).name} {e.get('description', '')} {' '.join(e.get('headings', []))}"
-                snap_by_key[(str(e.get("owner", "")), str(e.get("repo", "")), pref)] = set(_split_subtokens(meta_txt))
+                leaf_name = PurePosixPath(pref).name if pref else str(e.get("repo", ""))
+                desc_txt = str(e.get("description") or "")
+                head_txt = " ".join(e.get("headings") or [])
+                meta_txt = f"{e.get('name', '')} {leaf_name} {desc_txt} {head_txt}"
+                s_key = (str(e.get("owner", "")), str(e.get("repo", "")), pref)
+                snap_by_key[s_key] = set(_split_subtokens(meta_txt))
+                snap_meta_by_key[s_key] = {
+                    "leaf": leaf_name.casefold(),
+                    "name": str(e.get("name") or leaf_name),
+                    "description": desc_txt,
+                    "headings": head_txt,
+                }
 
         top_covers_primary = True
         if snapshot_hubs and candidate_targets and primary_anchors:
             t_owner, t_repo, _, t_pref, _ = candidate_targets[0][1:]
-            t_leaf = PurePosixPath(t_pref).name.casefold()
-            top_meta = snap_by_key.get((t_owner, t_repo, t_pref), set())
-            matched_prim = top_meta & set(primary_anchors)
-            if primary_anchors[0] not in top_meta and len(matched_prim) < min(2, len(primary_anchors)) and t_leaf not in primary_anchors:
-                top_covers_primary = False
+            top_cand_meta = snap_meta_by_key.get((t_owner, t_repo, t_pref))
+            if top_cand_meta is not None:
+                top_covers_primary = _is_strong_snapshot_match(top_cand_meta, primary_anchors, query_norm_tokens)
 
-        # 3. Concise 2-tier Live GitHub Repository Search when snapshot+hubs lack strong/specific coverage
+        # 3. Pre-filtered relevance + stars Live GitHub Repository Search with Round 1 / Round 2 dedup
         strong_snap = bool(snapshot_hubs and candidate_targets and candidate_targets[0][0] >= 2.2 and top_covers_primary)
         need_live_repo_search = (
             (not snapshot_hubs and len(candidate_targets) < max_candidates)
             or (snapshot_hubs and not strong_snap)
         )
+        attempted_repos: set[str] = set()
 
-        def _live_github_search() -> list[tuple[float, str, str, str, str, list[dict]]]:
+        def _live_github_search(
+            *,
+            exclude_repos: set[str] | None = None,
+            round_idx: int = 1,
+        ) -> list[tuple[float, str, str, str, str, list[dict]]]:
             found: list[tuple[float, str, str, str, str, list[dict]]] = []
-            search_terms_src = [t for t in (primary_anchors or [x for x in core_tokens if x not in _EN_STOP]) if not t.isdigit()]
-            live_queries: list[str] = []
-            if search_terms_src:
-                live_queries.append(f"{search_terms_src[0]} agent skills")
-                live_queries.append(f"{search_terms_src[0]} SKILL.md")
+            search_terms_src = [
+                t
+                for t in (primary_anchors or [x for x in core_tokens if x not in _EN_STOP])
+                if _has_alpha_and_not_pure_number(t)
+            ]
+            lead_anchor = search_terms_src[0] if search_terms_src else ""
+            # Tuples of (query_string, sort_mode_or_none)
+            live_queries: list[tuple[str, str | None]] = []
+            if lead_anchor:
+                if round_idx == 1:
+                    live_queries.append((f"{lead_anchor} agent skills size:<=60000", "stars"))
+                    live_queries.append((f"{lead_anchor} SKILL.md size:<=60000", None))
+                    live_queries.append((f"{lead_anchor} skills size:<=60000", None))
+                else:
+                    live_queries.append((f"{lead_anchor} claude skill size:<=60000", None))
+                    live_queries.append((f"{lead_anchor} mcp skill size:<=60000", None))
+                    if len(search_terms_src) > 1:
+                        live_queries.append((f"{lead_anchor} {search_terms_src[1]} skill size:<=60000", None))
             elif queries:
-                live_queries.append(f"{queries[0]} skill")
+                live_queries.append((f"{queries[0]} skill size:<=60000", None))
 
             anchor_set = set(primary_anchors)
-            for live_q in live_queries:
+            skip_repos = {r.casefold() for r in (exclude_repos or set())} | {h.casefold() for h in self.hubs}
+            collected_repos_by_name: dict[str, dict] = {}
+            high_signal_repos: set[str] = set()
+
+            for live_q, sort_mode in live_queries:
                 q_str = urllib.parse.quote(live_q)
+                url = f"https://api.github.com/search/repositories?q={q_str}&per_page=8"
+                if sort_mode:
+                    url += f"&sort={sort_mode}"
                 try:
-                    search_res = self._http_get_json(
-                        f"https://api.github.com/search/repositories?q={q_str}&sort=stars&per_page=4"
-                    )
+                    search_res = self._http_get_json(url)
                 except Exception as exc:
                     errors.append(f"github_repo_search: {exc}")
                     break  # Avoid burning extra calls on HTTP 403/429 rate-limit responses
 
-                repo_items = [
-                    it
-                    for it in (search_res.get("items") or [])[:4]
-                    if "/" in (it.get("full_name") or "")
-                    and it.get("full_name") not in self.hubs
-                    and int(it.get("size") or 0) <= 60_000
-                ]
+                for it in (search_res.get("items") or [])[:8]:
+                    fn = str(it.get("full_name") or "")
+                    if "/" not in fn or fn.casefold() in skip_repos:
+                        continue
+                    if int(it.get("size") or 0) > 60_000:
+                        continue
+                    collected_repos_by_name.setdefault(fn.casefold(), it)
+                    md_sc = _score_repo_metadata(it, lead_anchor)
+                    if md_sc[1] == 1 and md_sc[2] == 1:
+                        high_signal_repos.add(fn.casefold())
 
-                def _scan_repo(ritem: dict) -> list[tuple[float, str, str, str, str, list[dict]]]:
-                    owner, repo = ritem["full_name"].split("/", 1)
-                    repo_meta_toks = set(_split_subtokens(f"{owner} {repo} {ritem.get('description') or ''}"))
-                    try:
-                        branch, tree = self._scan_repo_skills_zero_quota(
-                            owner,
-                            repo,
-                            ref=ritem.get("default_branch"),
-                            fallback_api=self._custom_http,
-                        )
-                    except Exception:
-                        return []
-                    hits_list = []
-                    for item in tree:
-                        p = item["path"]
-                        if p == "SKILL.md" or p.endswith("/SKILL.md"):
-                            pref = p[: -len("SKILL.md")].rstrip("/")
-                            path_toks = set(_split_subtokens(f"{owner} {repo} {pref}"))
-                            combined = path_toks | repo_meta_toks
-                            if anchor_set and not (combined & anchor_set):
-                                continue
-                            h = len(path_toks & all_match_terms) + 1.5 * len(path_toks & anchor_set) + 0.5 * len(repo_meta_toks & anchor_set)
-                            if h > 0:
-                                hits_list.append((float(h), owner, repo, branch, pref, tree))
-                    return hits_list
-
-                if len(repo_items) <= 1 or self._custom_http:
-                    for it in repo_items:
-                        found.extend(_scan_repo(it))
-                else:
-                    with ThreadPoolExecutor(max_workers=min(3, len(repo_items))) as pool:
-                        for sub in pool.map(_scan_repo, repo_items):
-                            found.extend(sub)
-                # Stop after Tier 1 only if we found an explicit anchor-matched SKILL.md candidate
-                if any(item[0] >= 1.5 for item in found):
+                # Early-stop search templates once >= 3 high-signal repos matching anchor + skill signals are queued
+                if len(high_signal_repos) >= 3:
                     break
+
+            repo_items = sorted(
+                collected_repos_by_name.values(),
+                key=lambda it: _score_repo_metadata(it, lead_anchor),
+                reverse=True,
+            )[:6]
+
+            def _scan_repo(ritem: dict) -> list[tuple[float, str, str, str, str, list[dict]]]:
+                fn = ritem["full_name"]
+                attempted_repos.add(fn.casefold())
+                owner, repo = fn.split("/", 1)
+                repo_meta_toks = set(_split_subtokens(f"{owner} {repo} {ritem.get('description') or ''}"))
+                try:
+                    branch, tree = self._scan_repo_skills_zero_quota(
+                        owner,
+                        repo,
+                        ref=ritem.get("default_branch"),
+                        fallback_api=self._custom_http,
+                    )
+                except Exception:
+                    return []
+                hits_list = []
+                for item in tree:
+                    p = item["path"]
+                    if p == "SKILL.md" or p.endswith("/SKILL.md"):
+                        pref = p[: -len("SKILL.md")].rstrip("/")
+                        path_toks = set(_split_subtokens(f"{owner} {repo} {pref}"))
+                        combined = path_toks | repo_meta_toks
+                        if anchor_set and not (combined & anchor_set):
+                            continue
+                        h = len(path_toks & all_match_terms) + 1.5 * len(path_toks & anchor_set) + 0.5 * len(repo_meta_toks & anchor_set)
+                        if h > 0:
+                            hits_list.append((float(h), owner, repo, branch, pref, tree))
+                return hits_list
+
+            if len(repo_items) <= 1 or self._custom_http:
+                for it in repo_items:
+                    found.extend(_scan_repo(it))
+            else:
+                with ThreadPoolExecutor(max_workers=min(3, len(repo_items))) as pool:
+                    for sub in pool.map(_scan_repo, repo_items):
+                        found.extend(sub)
             return found
 
         if queries and need_live_repo_search:
-            live_hits = _live_github_search()
+            live_hits = _live_github_search(exclude_repos=attempted_repos, round_idx=1)
             if live_hits and not strong_snap and primary_anchors:
-                # Filter out un-anchored snapshot hits so high snapshot IDF never starves live anchor-matched repos
+                # Filter out un-anchored / umbrella / foreign-platform snapshot hits so snapshot IDF never starves live repos
                 candidate_targets = [
                     t
                     for t in candidate_targets
-                    if primary_anchors[0] in snap_by_key.get((t[1], t[2], t[4]), set())
+                    if (
+                        (t[1], t[2], t[4]) in snap_meta_by_key
+                        and _is_strong_snapshot_match(snap_meta_by_key[(t[1], t[2], t[4])], primary_anchors, query_norm_tokens)
+                    )
                 ]
             candidate_targets.extend(live_hits)
 
@@ -1084,6 +1191,7 @@ class OnlineSkillSearcher:
 
         def _fetch_and_assess(tgt: tuple[float, str, str, str, str, list[dict]]) -> tuple[dict | None, str | None]:
             _, owner, repo, branch, pref, tree = tgt
+            attempted_repos.add(f"{owner}/{repo}".casefold())
             local_dir = self._download_skill_folder(owner, repo, branch, pref, tree)
             if local_dir is None:
                 return None, None
@@ -1091,10 +1199,14 @@ class OnlineSkillSearcher:
                 rep = assess_skill(local_dir, package_path=local_dir.name)
             except Exception as exc:
                 return None, f"{owner}/{repo}/{pref}: {exc}"
+            snap_meta = snap_meta_by_key.get((owner, repo, pref))
             return {
                 "path": local_dir.name,
                 "abs_path": str(local_dir.resolve()),
                 "source_url": f"https://github.com/{owner}/{repo}/tree/{branch}/{pref}".rstrip("/"),
+                "repo_slug": f"{owner}/{repo}",
+                "from_snapshot": snap_meta is not None,
+                "snap_meta": snap_meta,
                 "assessment": rep,
             }, None
 
@@ -1145,23 +1257,93 @@ class OnlineSkillSearcher:
             if (p["assessment"]["quality_tier"] in ("A", "B"))
             and not p["assessment"]["review_reasons"]
             and _matches_primary(p)
+            and (
+                not p.get("from_snapshot")
+                or _is_strong_snapshot_match(p["snap_meta"], primary_anchors, query_norm_tokens)
+            )
         ]
         exact_quarantined = any(
-            primary_anchors and p["path"].rsplit("__", 1)[-1].casefold() == primary_anchors[0]
+            primary_anchors
+            and (p["assessment"]["quality_tier"] == "D" or bool(p["assessment"]["review_reasons"]))
+            and p["path"].rsplit("__", 1)[-1].casefold() == primary_anchors[0]
             for p in downloaded_pkgs
         )
-        if not clean_ab and not exact_quarantined and not need_live_repo_search and primary_anchors:
-            live_extra = _dedupe_and_rank(_live_github_search())
+        # Round 2 live fallback whenever clean_ab lacks a genuine primary-anchor match
+        if not clean_ab and not exact_quarantined and queries and primary_anchors:
+            live_extra = _dedupe_and_rank(
+                _live_github_search(exclude_repos=attempted_repos, round_idx=(2 if need_live_repo_search else 1))
+            )
             already = {(t[1], t[2], t[4]) for t in deduped_targets}
-            live_new = [t for t in live_extra if (t[1], t[2], t[4]) not in already][:3]
+            live_new = [t for t in live_extra if (t[1], t[2], t[4]) not in already][:4]
             if live_new:
                 downloaded_pkgs.extend(_run_fetch_batch(live_new))
 
-        if not downloaded_pkgs:
+        primary_snap_quarantined = any(
+            p.get("from_snapshot")
+            and (p["assessment"]["quality_tier"] == "D" or bool(p["assessment"]["review_reasons"]))
+            and _matches_primary(p)
+            for p in downloaded_pkgs
+        )
+        live_primary_clean = [
+            p
+            for p in downloaded_pkgs
+            if not p.get("from_snapshot")
+            and (p["assessment"]["quality_tier"] in ("A", "B"))
+            and not p["assessment"]["review_reasons"]
+            and _matches_primary(p)
+        ]
+
+        # Prune off-domain / umbrella snapshot bystanders when live primary clean hits exist OR a primary snapshot skill was quarantined
+        pruned_pkgs: list[dict] = []
+        for p in downloaded_pkgs:
+            is_bad = (p["assessment"]["quality_tier"] == "D") or bool(p["assessment"]["review_reasons"])
+            if is_bad:
+                # Always keep quarantined D-tier items so select_candidates / caller retains full security audit trail
+                pruned_pkgs.append(p)
+                continue
+            if p.get("from_snapshot"):
+                if live_primary_clean and (
+                    not _matches_primary(p)
+                    or not _is_strong_snapshot_match(p["snap_meta"], primary_anchors, query_norm_tokens)
+                ):
+                    continue
+                if primary_snap_quarantined and not _matches_primary(p):
+                    continue
+            pruned_pkgs.append(p)
+
+        has_clean_survivor = any(
+            (p["assessment"]["quality_tier"] in ("A", "B")) and not p["assessment"]["review_reasons"]
+            for p in pruned_pkgs
+        )
+        if not downloaded_pkgs or (primary_snap_quarantined and not has_clean_survivor):
+            if downloaded_pkgs:
+                review_only = [
+                    {
+                        "path": p["path"],
+                        "abs_path": p.get("abs_path"),
+                        "source_url": p.get("source_url"),
+                        "assessment": p["assessment"],
+                        "review_reasons": list(p["assessment"].get("review_reasons", [])),
+                        "quality_tier": p["assessment"].get("quality_tier"),
+                    }
+                    for p in pruned_pkgs
+                    if (p["assessment"]["quality_tier"] == "D") or bool(p["assessment"]["review_reasons"])
+                ]
+                return {
+                    "queries_used": queries,
+                    "used_llm_refiner": refinement["used_llm"],
+                    "candidates_downloaded": len(downloaded_pkgs),
+                    "abstained": True,
+                    "abstention_reason": "primary_candidate_quarantined_no_clean_replacement",
+                    "shortlist": [],
+                    "quarantined_blocked": review_only,
+                    "errors": errors,
+                }
             return {
                 "queries_used": queries,
                 "used_llm_refiner": refinement["used_llm"],
                 "candidates_downloaded": 0,
+                "abstained": True,
                 "shortlist": [],
                 "quarantined_blocked": [],
                 "errors": errors,
@@ -1169,12 +1351,18 @@ class OnlineSkillSearcher:
 
         cat = {
             "schema_version": 4,
-            "packages": downloaded_pkgs,
+            "packages": pruned_pkgs,
             "relations": [],
             "errors": [],
             "skipped_directory_links": [],
         }
-        ranked = select_candidates(cat, task, keywords=keywords, limit=max_candidates)
+        ranked = select_candidates(
+            cat,
+            task,
+            keywords=keywords,
+            limit=max_candidates,
+            primary_anchors=primary_anchors,
+        )
         by_path = {p["path"]: p for p in downloaded_pkgs}
         for group in (ranked["shortlist"], ranked["review"]):
             for c in group:

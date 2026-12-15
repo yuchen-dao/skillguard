@@ -29,6 +29,16 @@ _GENERIC_META_TOKENS = frozenset({
     "workflow", "workflows", "process", "system", "tool", "tools", "guide", "helper",
     "manager", "builder", "service", "step", "steps", "pipeline", "app", "application",
 })
+_ZH_BRIDGE_GENERIC_EN = frozenset({
+    "group", "groups", "stage", "stages", "phase", "rule", "rules",
+    "intro", "introduction", "guide", "method", "methods", "way", "ways",
+    "step", "steps", "detail", "details", "info", "information", "case",
+    "type", "types", "item", "items", "part", "parts", "list", "order",
+    "line", "point", "level", "match", "time", "year", "years", "day",
+    "name", "note", "notes", "help", "show", "check", "use", "using",
+    "make", "set", "get", "run", "start", "end", "open", "close",
+    "overview", "summary", "basic", "general", "common", "standard", "world",
+})
 
 
 def _tokenize(text: str) -> list[str]:
@@ -55,6 +65,7 @@ def select_candidates(
     enable_bilingual_bridge: bool = True,
     enable_neural_bge: bool = True,
     rerank_pool: int = 25,
+    primary_anchors: tuple[str, ...] | list[str] | None = None,
 ) -> dict:
     """Rank candidates via Two-Stage Funnel (BM25+CC-CEDICT -> Top-M Multi-Chunk BGE MaxSim) + Anti-Shadowing."""
     if not task.strip() or limit < 1:
@@ -262,16 +273,47 @@ def select_candidates(
 
     rrf_k = 60.0
     literal_q_set = set(literal_q_tokens)
-    content_en_tokens = [t for t in literal_q_tokens if t not in _EN_STOPWORDS and not re.search(r"[\u3400-\u9fff]", t)]
+    content_en_tokens = [
+        t for t in literal_q_tokens
+        if t not in _EN_STOPWORDS
+        and not re.search(r"[\u3400-\u9fff]", t)
+        and any(ch.isalpha() for ch in t)
+        and len(t) >= 2
+    ]
     enforce_abstention_gate = bool(
-        enable_neural_bge and dense_scores and (len(content_en_tokens) >= 4 or len(content_zh_pairs) >= 3)
+        (enable_neural_bge and dense_scores and (len(content_en_tokens) >= 4 or len(content_zh_pairs) >= 3))
+        or (n_docs <= 15 and primary_anchors)
     )
+    anchor_list = [str(a).casefold() for a in (primary_anchors or ()) if str(a).strip()]
+    lead_anchor = anchor_list[0] if anchor_list else ""
+    lead_anchor_valid = bool(
+        lead_anchor
+        and len(lead_anchor) >= 4
+        and lead_anchor not in _EN_STOPWORDS
+        and lead_anchor not in _GENERIC_META_TOKENS
+        and any(ch.isalpha() for ch in lead_anchor)
+    )
+    lead_anchor_parts = [p for p in re.split(r"[-_]+", lead_anchor) if len(p) >= 2] if lead_anchor_valid else []
+    lead_anchor_aliases = set(DOMAIN_ALIASES.get(lead_anchor, ())) if lead_anchor_valid else set()
     bridged_labels = [f"{zh}->[{','.join(en[:3])}]" for zh, en in cedict_pairs]
     candidates: list[dict] = []
 
     def _tok_idf(tok: str) -> float:
         n_df = df.get(tok, 0)
         return math.log(1.0 + (n_docs - n_df + 0.5) / (n_df + 0.5)) if n_df > 0 else 0.0
+
+    def _matches_lead_anchor(lit_vocab: set[str]) -> bool:
+        if not lead_anchor_valid:
+            return True
+        if lead_anchor in lit_vocab:
+            return True
+        if lead_anchor_parts and all(p in lit_vocab for p in lead_anchor_parts):
+            return True
+        for al in lead_anchor_aliases:
+            al_parts = [p for p in re.split(r"[-_]+", al) if len(p) >= 2]
+            if al in lit_vocab or (al_parts and all(p in lit_vocab for p in al_parts)):
+                return True
+        return False
 
     candidate_indices = sorted(set(bm25_ranks) | set(dense_ranks))
     for i in candidate_indices:
@@ -309,7 +351,10 @@ def select_candidates(
                         w
                         for g in glosses[:6]
                         for w in re.findall(r"[a-z0-9]+", g.casefold())
-                        if w not in _EN_STOPWORDS and w not in _GENERIC_META_TOKENS
+                        if w not in _EN_STOPWORDS
+                        and w not in _GENERIC_META_TOKENS
+                        and w not in _ZH_BRIDGE_GENERIC_EN
+                        and any(ch.isalpha() for ch in w)
                     }
                     matched_en = g_toks & lit_set
                     if matched_en or (zh in lit_set):
@@ -328,14 +373,16 @@ def select_candidates(
                     )
                     or (
                         n_docs <= 15
-                        and zh_concept_hits <= 1
                         and not spec_en_and_alias
                         and not has_zh_tech_match
+                        and (zh_concept_hits <= 1 or d_cos < 0.62)
                         and d_cos < (0.78 if is_native_multi else 0.66)
                     )
                 ):
                     continue
             else:
+                if n_docs <= 15 and lead_anchor_valid and not _matches_lead_anchor(lit_set) and d_cos < 0.68:
+                    continue
                 spec_en_hits = {t for t in (set(content_en_tokens) & lit_set) if t not in _GENERIC_META_TOKENS}
                 if d_cos < 0.56 and len(spec_en_hits) <= 1:
                     continue
