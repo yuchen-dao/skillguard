@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 
 from . import __version__
+from .client_init import apply_ops, plan_init
 from .engine import ProgressiveEvaluationPipeline, assess_skill, VENDOR_RULES_DIR
 from .library_manager import SkillLibraryManager
 from .mcp_server import SkillGuardMCPServer, main as mcp_main
@@ -68,6 +69,23 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("mcp", help="Run the Stdio MCP JSON-RPC 2.0 server (alias for serve-mcp).")
     sub.add_parser("doctor", help="Check packaged assets, writable cache dir, and runtime environment.")
 
+    p_init = sub.add_parser(
+        "init",
+        help="Non-destructively register SkillGuard MCP and auto-invocation rules for AI coding clients.",
+    )
+    p_init.add_argument(
+        "--client",
+        required=True,
+        help="Target client(s): claude, cursor, antigravity, codex, gemini, all (comma-separated allowed).",
+    )
+    p_init.add_argument("--scope", choices=["project", "user"], default="project")
+    p_init.add_argument("--project-dir", type=Path, default=None)
+    p_init.add_argument("--config-path", type=Path, default=None)
+    p_init.add_argument("--with-hook", action="store_true", help="Also inject UserPromptSubmit reminder hook (Claude).")
+    p_init.add_argument("--dry-run", action="store_true", help="Preview changes and unified diffs without writing files.")
+    p_init.add_argument("--uninstall", action="store_true", help="Remove only SkillGuard entries and managed rule blocks.")
+    p_init.add_argument("--force", action="store_true", help="Allow overwriting unmanaged standalone rule files.")
+
     args = parser.parse_args(argv)
 
     if args.command == "inspect":
@@ -115,6 +133,25 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command in {"serve-mcp", "mcp"}:
         return mcp_main()
+
+    if args.command == "init":
+        try:
+            ops = plan_init(
+                args.client,
+                scope=args.scope,
+                project_dir=args.project_dir,
+                config_path=args.config_path,
+                with_hook=args.with_hook,
+                uninstall=args.uninstall,
+                force=args.force,
+            )
+        except ValueError as exc:
+            print(f"[ERR] {exc}", file=sys.stderr)
+            return 2
+        code, report = apply_ops(ops, dry_run=args.dry_run)
+        if report:
+            print(report)
+        return code
 
     if args.command == "doctor":
         snap_path = default_public_index_path()

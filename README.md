@@ -101,6 +101,31 @@ flowchart LR
 
 ## 快速安装与使用 / Quick Start
 
+### 0. `uvx` 零克隆极速接入（MCP 注册 + 自动调用规则一键初始化）
+先用 `--dry-run` 预览全部变更（含 unified diff），确认后再写入；全程非破坏性合并、幂等可重复执行：
+```bash
+# 支持客户端: claude | cursor | antigravity | codex | gemini | all
+uvx --from skillguard-mcp skillguard init --client claude --dry-run
+uvx --from skillguard-mcp skillguard init --client claude
+```
+或手动在客户端配置中写入：
+```json
+{
+  "mcpServers": {
+    "skillguard": {
+      "command": "uvx",
+      "args": ["skillguard-mcp"]
+    }
+  }
+}
+```
+Codex CLI（`.codex/config.toml`）：
+```toml
+[mcp_servers.skillguard]
+command = "uvx"
+args = ["skillguard-mcp"]
+```
+
 ### 1. 一键安装脚本（Windows PowerShell / Linux & macOS Bash）
 ```powershell
 # Windows (Antigravity + 下载标准离线检索模型):
