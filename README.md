@@ -2,7 +2,7 @@
 
 **防注水的 Agent Skill 入库安检网关 + 本地/联网实时智能选包插件（MCP + CLI + Multi-Platform Plugin）**
 
-SkillGuard v1.3.0 是一个面向 **Antigravity / Claude Code / Gemini CLI / OpenAI Codex / DeepSeek Harness / WorkBuddy / Cursor** 的开源多平台智能体插件。它解决 AI Agent 使用外部 Skill 时的三大核心痛点：
+SkillGuard v1.4.0 是一个面向 **Antigravity / Claude Code / Gemini CLI / OpenAI Codex / DeepSeek Harness / WorkBuddy / Cursor** 的开源多平台智能体插件。它解决 AI Agent 使用外部 Skill 时的三大核心痛点：
 1. **多语言安全防毒与防残缺（`D` 级硬隔离）**：拦截隐写木马（6 类不可见 Unicode）、Python AST 危险调用（CWE-78/89/95/502/200）、**JS/TS 动态执行与混淆载荷**（`eval`/`Function`/`vm`/base64/批量 `process.env` 外联）、**Shell/PowerShell Base64/EncodedCommand/反弹 Shell/`LD_PRELOAD` 环境劫持/跨行密钥外发**、远端未校验 URL 安装执行（`npx -y http://...`），以及吞异常（`except: pass`）、缺失脚本与泄露个人路径；同时精准豁免文档中的安全配置占位符（`export KEY=<your_key>`）与 `references/*.md` 已说明环境变量，并对未锁版本 `npx -y <pkg>` 给出非阻断告警（`supply_chain_unpinned_npx`）。
 2. **防“漂亮水货”烧 Token（`A/B/C/D` 防注水 + 95%+ 切片）**：把光写套话、无可执行脚本/测试/参考或超长纯文墙精准降级为 `C_fluff`，把有实锤脚本/AST 参数核验/测试集的好包提权为 `A_verified / B_grounded`，按任务切分渐进式简报并延迟加载附件，**实测节省 53%–99.7% 上下文 Token**。
 3. **本地热库毫秒级复用 + 联网三通道极速拉取（自动 `gh` 鉴权与限流熔断）**：执行任务时先查内存热索引 + SQLite 内容寻址缓存（**~0.55 秒**）；本地没有时检索内置 **63.0 KB 压缩全网 Skill 快照（254 个技能，0 API）** 与实时 GitHub 搜索（支持 `gh auth token` 免配自动探测、`403/429` 冷却熔断与小仓优先/Git Tree 预检），经 `codeload` 归档（带防 Zip-Slip）+ **`git` 稀疏无 Blob 克隆** + `raw`/Contents API 并发保底拉入隔离区，现场体检合格后再供给 Agent；任务实测 `PASS` 自动转正进入本地永久库。

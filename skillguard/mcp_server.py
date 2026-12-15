@@ -227,7 +227,7 @@ class SkillGuardMCPServer:
                 result: Any = {
                     "protocolVersion": proto,
                     "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "skillguard_engine", "version": "1.3.0"},
+                    "serverInfo": {"name": "skillguard_engine", "version": "1.4.0"},
                 }
             elif method == "ping":
                 result = {}
