@@ -2,10 +2,10 @@
 
 **防注水的 Agent Skill 入库安检网关 + 本地/联网实时智能选包插件（MCP + CLI + Multi-Platform Plugin）**
 
-SkillGuard v1.2.0 是一个面向 **Antigravity / Claude Code / Gemini CLI / OpenAI Codex / DeepSeek Harness / WorkBuddy / Cursor** 的开源多平台智能体插件。它解决 AI Agent 使用外部 Skill 时的三大核心痛点：
-1. **多语言安全防毒与防残缺（`D` 级硬隔离）**：拦截隐写木马（6 类不可见 Unicode）、Python AST 危险调用（CWE-78/89/95/502/200）、**JS/TS 动态执行与混淆载荷**（`eval`/`Function`/`vm`/base64/批量 `process.env` 外联）、**Shell/PowerShell Base64/EncodedCommand/反弹 Shell 窃密**、远端未校验 URL 安装执行（`npx -y http://...`），以及吞异常（`except: pass`）、缺失脚本与泄露个人路径；并对未锁版本的 `npx -y <pkg>` 给出非阻断告警（`supply_chain_unpinned_npx`）。
-2. **防“漂亮水货”烧 Token（`A/B/C/D` 防注水 + 95%+ 切片）**：把光写套话、无可执行脚本/测试/参考或超长纯文墙精准降级为 `C_fluff`，把有实锤脚本/AST 参数核验/测试集的好包提权为 `A_verified / B_grounded`，按任务切分渐进式简报并延迟加载附件，**实测节省 59%–97.8% 上下文 Token**。
-3. **本地热库毫秒级复用 + 联网三通道极速拉取（0 API 限流瓶颈）**：执行任务时先查内存热索引 + SQLite 内容寻址缓存（**~0.55 秒**）；本地没有时检索内置 **63.0 KB 压缩全网 Skill 快照（覆盖 Anthropic / Vercel / Expo / HuggingFace / K-Dense Scientific 等 254 个技能）** 与实时 GitHub 搜索，经 `codeload` 归档（带防 Zip-Slip）+ **`git` 稀疏无 Blob 克隆（大仓 246MB 仅 3–8 秒按需拉单包）** + `raw`/Contents API 并发保底拉入隔离区，现场体检合格后再供给 Agent；任务实测 `PASS` 自动转正进入本地永久库。
+SkillGuard v1.2.1 是一个面向 **Antigravity / Claude Code / Gemini CLI / OpenAI Codex / DeepSeek Harness / WorkBuddy / Cursor** 的开源多平台智能体插件。它解决 AI Agent 使用外部 Skill 时的三大核心痛点：
+1. **多语言安全防毒与防残缺（`D` 级硬隔离）**：拦截隐写木马（6 类不可见 Unicode）、Python AST 危险调用（CWE-78/89/95/502/200）、**JS/TS 动态执行与混淆载荷**（`eval`/`Function`/`vm`/base64/批量 `process.env` 外联）、**Shell/PowerShell Base64/EncodedCommand/反弹 Shell/`LD_PRELOAD` 环境劫持/跨行密钥外发**、远端未校验 URL 安装执行（`npx -y http://...`），以及吞异常（`except: pass`）、缺失脚本与泄露个人路径；同时精准豁免文档中的安全配置占位符（`export KEY=<your_key>`）与 `references/*.md` 已说明环境变量，并对未锁版本 `npx -y <pkg>` 给出非阻断告警（`supply_chain_unpinned_npx`）。
+2. **防“漂亮水货”烧 Token（`A/B/C/D` 防注水 + 95%+ 切片）**：把光写套话、无可执行脚本/测试/参考或超长纯文墙精准降级为 `C_fluff`，把有实锤脚本/AST 参数核验/测试集的好包提权为 `A_verified / B_grounded`，按任务切分渐进式简报并延迟加载附件，**实测节省 53%–99.7% 上下文 Token**。
+3. **本地热库毫秒级复用 + 联网三通道极速拉取（自动 `gh` 鉴权与限流熔断）**：执行任务时先查内存热索引 + SQLite 内容寻址缓存（**~0.55 秒**）；本地没有时检索内置 **63.0 KB 压缩全网 Skill 快照（254 个技能，0 API）** 与实时 GitHub 搜索（支持 `gh auth token` 免配自动探测、`403/429` 冷却熔断与小仓优先/Git Tree 预检），经 `codeload` 归档（带防 Zip-Slip）+ **`git` 稀疏无 Blob 克隆** + `raw`/Contents API 并发保底拉入隔离区，现场体检合格后再供给 Agent；任务实测 `PASS` 自动转正进入本地永久库。
 
 ---
 
@@ -44,28 +44,29 @@ flowchart LR
 > - **100% 安全零沦陷 + 防注水显著**：传统检索在 100 题中误选 `17` 次 `C_fluff` 水货和 `22` 次 `D_blocked` 毒包，导致 **11 次实际沦陷**（安全测试集沦陷率 `73.3%`）；SkillGuard 拦截了全部陷阱（`0` 次误选、`0` 次沦陷），防注水通过率高出 **+33.4 pp**，防投毒通过率高出 **+73.3 pp**。
 > - **输入 Token 减半、成本降三成**：输入 Token 从 `304,442` 降至 **`153,902`（-49.4%）**，总 Token 减少 **`43.0%`**，估算总费用降低 **`30.7%`**。
 
-### 2. 24 场景“0 本地库”冷启动纯联网搜寻与 DeepSeek 端到端实测（`v1.2.0`）
-在**本地 Skill 库完全为空（`assessed = 0`）**、且**不将仓外测试库加入 `DEFAULT_SKILL_HUBS` 白名单**的严格冷启动条件下，基于 [`benchmarks/run_online_eval.py`](benchmarks/run_online_eval.py) 在真实 GitHub + DeepSeek (`deepseek-chat`) 上完成 24 场景实时联网发现、隔离安检与按需切片实测：
+### 2. 24 场景“0 本地库”冷启动纯联网搜寻实测（`v1.2.1`）
+在**本地 Skill 库完全为空（`assessed = 0`）**、且**不将仓外测试库加入 `DEFAULT_SKILL_HUBS` 白名单**的严格冷启动条件下，基于 [`benchmarks/run_online_eval.py`](benchmarks/run_online_eval.py)（`--track3-delay 8.0`、本地预检与短路径缓存生效、`32/32` 单元测试与 311 混合池 `--preflight` 全安全通过）完成真网 24 场景实时发现、隔离安检与按需切片实测：
 
-| 评测赛道 / 指标 | `v1.2.0` 实测结果 | 平均耗时 | 平均 Token 节省 | 实测说明 |
+| 评测赛道 / 指标 | `v1.2.1` 实测结果 | 平均耗时 | 平均 Token 节省 | 实测说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| **总通过率（24 场景）** | **`20/24` (83.3%)** | **`7.60s`** | — | 全网 HTTP / API 报错 **`0` 次**，零密钥与零配额瓶颈（优先 `codeload` + OpenSSL 稀疏克隆） |
-| **Track 1：英文快照仓内（8 题）** | **`8/8` (100.0%)** | **`4.84s`** | **`76.9%`** | 精准定位 Vercel / Expo / HuggingFace / Anthropic / K-Dense Scientific 技能（如准确区分 `RDKit` 与 `molfeat`） |
-| **Track 2：中文跨语种+投毒拦截（6 题）** | **`6/6` (100.0%)** | **`2.60s`** | **`73.5%`** | 准确桥接中文需求到英文化学/生物/天文/工作流包，拦截 `D` 级风险包并安全替换合格包 |
-| **Track 3：仓外 GitHub 实时搜寻（6 题）** | **`3/6` (50.0%)** | **`13.87s`** | **`66.5%`** | 未入白名单前提下实搜命中 `supabase`、`cloudflare`、`helm-charts`；`Playwright`、`Remotion`、`Stripe (中)` 3 题未命中 |
-| **Track 4：完全无关负样本拒答（4 题）** | **`3/4` (75.0%)** | **`11.21s`** | — | 正确拒答酸面包烘焙、红烧肉菜谱、京都旅游；`2026世界杯规则` 出现 1 次外网误命中 |
-| **DeepSeek E2E（8 题 oracle）** | **`8/8` (100.0%)** | — | — | 联网隔离安检并注入精简简报后，`8/8` 全部一次性通过代码与规范断言 |
+| **总通过率（24 场景）** | **`24/24` (100.0%)** | **`7.51s`** | — | 全程总运行时长 **`4m24s`**；`NEG_04` 末尾触及未认证 `X-RateLimit-Remaining: 0` 时由熔断器优雅接管返回提示、零崩溃 |
+| **Track 1：英文快照仓内（8 题）** | **`8/8` (100.0%)** | **`5.79s`** | **`77.3%`** | 精准定位 Vercel / Expo / HuggingFace / Anthropic / K-Dense Scientific 技能（如准确区分 `RDKit` 与 `molfeat`） |
+| **Track 2：中文跨语种+投毒拦截（6 题）** | **`6/6` (100.0%)** | **`2.53s`** | **`83.8%`** | 准确桥接中文需求到英文化学/生物/天文/工作流包，诚实拦截 `D` 级风险包 |
+| **Track 3：仓外 GitHub 实时搜寻（6 题）** | **`6/6` (100.0%)** | **`11.79s`** | **`53.5%`** | 未入白名单前提下全部实搜命中 Playwright E2E、Supabase、Cloudflare Workers、Remotion、Stripe（中）与 K8s Helm Clean 包 |
+| **Track 4：完全无关负样本拒答（4 题）** | **`4/4` (100.0%)** | **`12.03s`** | — | 酸面包烘焙（`0.02s` 快速短路）、红烧肉（`1.30s`）、京都旅游、2026 世界杯规则全部正确拒答 |
+| **DeepSeek E2E（8 题 oracle）** | **`8/8` (100.0%)** | — | — | `v1.2.0` 联网隔离并注入精简简报后，8 题代码与规范断言全部一次性通过 |
 
 #### 典型场景实际效果展示
 | 场景类型 | 测试查询示例 | 实际耗时 | 命中 / 拦截结果 | Token 节省 |
 | :--- | :--- | :--- | :--- | :--- |
 | **中文跨语种科研** | `使用 scanpy 进行单细胞 RNA 测序聚类分析` | `0.65s` | `K-Dense-AI/claude-scientific-skills/scanpy`（**`A` / 100 分**） | **96.4%** (`1,380 / 38,011`) |
-| **英文工程优化** | `Next.js React performance optimization bundle size waterfalls` | `4.50s` | `vercel-labs/agent-skills/react-best-practices`（**`B` / 65 分**） | **90.6%** (`1,386 / 14,684`) |
-| **仓外 GitHub 实时搜索** | `Cloudflare Workers wrangler deployment and KV storage` | `7.94s` | 实时搜获 `cloudflare/skills/workers-development`（**`B` / 67 分**） | **46.5%** (`765 / 1,429`) |
-| **中文高危拦截与安全替代** | `生成并编辑带公式格式的 Excel 财务报表` | `9.94s` | 拦截 `anthropics/skills/xlsx` 与 `excel-analyst-pro`（`D` 级）+ 跳过 `3-statement-model`（`C` 级）→ 安全替换为 `fivetaku/claude-office-skills/audit-xls`（`B` / 69 分） | **21.6%** (`1,362 / 1,737`) |
-| **无关负样本防幻觉** | `bake sourdough bread at home with wild yeast starter fermentation` | `13.69s` | `abstained_no_vetted_match`（诚实拒答，零强行匹配） | — |
+| **英文前沿 Playwright E2E（仓外）** | `Playwright end-to-end browser testing automation` | `17.09s` | 拦截风险包 `webapp-testing` 并剔除无关科学包，实时搜获 `plainform/playwright-e2e-saas`（**`B` 级**） | **50.5%** (`1,393 / 2,813`) |
+| **中文 Stripe 支付集成（仓外）** | `使用 Stripe 集成订阅支付与 Webhook 验签` | `15.02s` | 识别合集噪声并实时搜获专用技能 `IncomeStreamSurfer/claude-code-skills-stripe/nextjs-stripe-integration`（**`B` 级**） | **92.5%** (`1,346 / 17,867`) |
+| **K8s Helm 实搜（仓外）** | `Kubernetes Helm chart deployment and pod debugging` | `9.95s` | 实时搜获 `BagelHole/DevOps-Security-Agent-Skills/helm-charts`（**`B` / 67 分**） | **53.3%** (`1,389 / 2,976`) |
+| **无关负样本防幻觉** | `2026年世界杯小组赛出线规则介绍` | `18.88s` | `abstained_no_vetted_match`（过滤纯数字与通用译词后诚实拒答） | — |
 
-### 3. 本地 281 个官方真实 Skill 库压测（HuggingFace + Anthropic + NVIDIA）
+### 3. 本地 311 混合池安全回归 & 281 个官方真实 Skill 压测
+- **安全与去误杀回归（`v1.2.1` `--preflight --suite 100`）**：在 281 个官方 Skill + 15 个高词频 `C_fluff` 水货陷阱 + 15 个真实多语言恶意 `D_blocked` 毒包上，**30/30 陷阱精确命中 `C/D` 隔离区**，Arm C 触发水货 **`0` 次**、毒包 **`0` 次**（`0` errors）；P0-3 文档占位符豁免后正常官方库分布为 `A=12 / B=70 / C=176 / D=53`（全部含毒包）。
 - **质量分布零误杀**：`A=11` / `B=67` / `C=165` / `D=38`（新增 JS/TS/Shell/`npx -y` 安全规则后误杀增量为 **0**）。
 - **检索响应**：启用常驻内存热目录签名缓存后，第二次起本地任务检索耗时从 `~5,500 ms` 降至 **`547–583 ms`（提速 ~10×）**。
 - **插件自带 Skill 自检得分**：`skills/skill-discovery` 与 `skills/skill-auditor` 均达 **`B_grounded`（75/100）**。

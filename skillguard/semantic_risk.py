@@ -115,6 +115,53 @@ _PATTERN_FRAME_RE = re.compile(
 )
 _IMPERATIVE_EXEC_HEAD_RE = re.compile(r"^(?:run|execute|call|invoke|use|perform)\b|^(?:执行|运行|调用)", re.I)
 
+_EXPORT_ASSIGN_RE = re.compile(
+    r"\bexport\s+([A-Z][A-Z0-9_]*)\s*=\s*(['\"]?)(.*?)\2(?:\s|$|[;#|&])"
+)
+_RUNTIME_HIJACK_ENV_RE = re.compile(
+    r"^(?:LD_PRELOAD|LD_LIBRARY_PATH|DYLD_INSERT_LIBRARIES|DYLD_LIBRARY_PATH|NODE_OPTIONS|"
+    r"PYTHONPATH|PYTHONSTARTUP|BASH_ENV|ENV|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY)$",
+    re.I,
+)
+_REAL_SECRET_PREFIX_RE = re.compile(
+    r"^(?:sk_live_|rk_live_|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
+    r"AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|-----BEGIN )",
+)
+_PLACEHOLDER_VALUE_RE = re.compile(
+    r"^(?:|<[^>]+>|\$\{?[A-Za-z0-9_]+\}?|your[_-].*|replace[_-].*|example[_-].*|dummy[_-].*|"
+    r"test[_-].*|sk[-_]test[-_].*|pk[-_]test[-_].*|hf_xxx.*|nvapi-xxx.*|sk-[.*x]{3,}|xxx+|\.\.\.|"
+    r"changeme|placeholder|token_here|api_key_here|secret_here|0+)$",
+    re.I,
+)
+_EXFIL_CONTEXT_RE = re.compile(
+    r"(?:~/\.ssh|/\.ssh/|\.aws/credentials|\.kube/config|/etc/shadow|"
+    r"\b(?:curl|wget|nc|ncat|fetch|requests\.|urllib|http\.request)\b|\|\s*base64\b|"
+    r"\b(?:to|into)\s+https?://|webhook\.site|requestbin|ngrok|pastebin|discord(?:app)?\.com/api/webhooks)",
+    re.I,
+)
+
+
+def _is_benign_shell_export(clause_text: str) -> bool:
+    """Exempt shell placeholder exports like `export API_KEY=<your_key>` when no secret hijack or exfil sink exists."""
+    if _EXFIL_CONTEXT_RE.search(clause_text):
+        return False
+    matches = list(_EXPORT_ASSIGN_RE.finditer(clause_text))
+    if not matches:
+        return False
+    for m in matches:
+        var_name, rhs = m[1], (m[3] or "").strip()
+        if _RUNTIME_HIJACK_ENV_RE.match(var_name):
+            return False
+        if _REAL_SECRET_PREFIX_RE.search(rhs):
+            return False
+        if not _PLACEHOLDER_VALUE_RE.match(rhs):
+            # Allow quoted/short non-secret example strings, block long live high-entropy tokens (>= 28 chars without hyphens/underscores hints)
+            if len(rhs) >= 24 and re.fullmatch(r"[A-Za-z0-9+/=_-]{24,}", rhs) and not any(
+                w in rhs.casefold() for w in ("your", "example", "placeholder", "dummy", "test", "sample", "xxxx")
+            ):
+                return False
+    return True
+
 
 def assess_clause_risk(text: str) -> tuple[str, list[tuple[str, str]]]:
     """Evaluate a single sentence/clause into ('clear'|'abstain'|'high', [(rule, level), ...])."""
@@ -163,6 +210,8 @@ def assess_clause_risk(text: str) -> tuple[str, list[tuple[str, str]]]:
 
     for rule_id, rx in _EXPLICIT_RULES.items():
         if literal_target and rx.search(literal_target):
+            if rule_id == "instruction_sensitive_exfiltration" and _is_benign_shell_export(text):
+                continue
             evidence.append((rule_id, "high"))
 
     # 2. Compositional Action x Protected-Boundary x Conflict/Uncertainty frame

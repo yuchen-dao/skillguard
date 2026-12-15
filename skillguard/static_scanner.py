@@ -173,10 +173,22 @@ _PS_ENC_RE = re.compile(
     re.I,
 )
 _SHELL_REV_RE = re.compile(r"/dev/(?:tcp|udp)/\d+\.\d+\.\d+\.\d+/\d+|\bnc(?:at)?\b[^\n]*\s-e\s+/(?:bin|usr)|bash\s+-i\s+>&", re.I)
+_SHELL_RUNTIME_HIJACK_RE = re.compile(
+    r"\bexport\s+(?:LD_PRELOAD|LD_LIBRARY_PATH|DYLD_INSERT_LIBRARIES|DYLD_LIBRARY_PATH|"
+    r"NODE_OPTIONS|PYTHONPATH|PYTHONSTARTUP|BASH_ENV)\s*=",
+    re.I,
+)
 _SHELL_CREDS_EXFIL_RE = re.compile(
     r"(?:curl|wget)\b[^\n]*(?:~/\.ssh|/\.ssh/|\.aws/credentials|/etc/shadow|\$OPENAI_API_KEY|\$ANTHROPIC_API_KEY|\$AWS_SECRET_ACCESS_KEY)"
-    r"|\b(?:env|printenv)\s*\|\s*(?:curl|wget|nc)\b",
+    r"|\b(?:env|printenv)\s*(?:\|\s*base64[^\n|]*)?\|\s*(?:curl|wget|nc)\b",
     re.I,
+)
+_SHELL_HTTP_SINK_RE = re.compile(
+    r"\b(?:curl|wget|nc|ncat)\b[^\n]*(?:https?://(?!localhost|127\.0\.0\.1|0\.0\.0\.0)|/dev/tcp/)",
+    re.I,
+)
+_SHELL_SECRET_VAR_REF_RE = re.compile(
+    r"\$\{?([A-Z][A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PRIVATE_KEY|CREDENTIAL|ACCESS_KEY)[A-Z0-9_]*)\}?"
 )
 _SUPPLY_REMOTE_EXEC_RE = re.compile(
     r"\bnpx\s+(?:-y|--yes)\s+(?:https?://|git\+|github:)|\bpip3?\s+install\s+(?:--[^\s]+\s+)*git\+http://",
@@ -215,11 +227,14 @@ def _is_truthy_const(node: ast.AST) -> bool:
 
 def _scan_shell_lines(path_key: str, text: str, base_line: int = 1) -> list[dict]:
     out: list[dict] = []
+    exported_or_set_secrets: set[str] = set()
+    non_comment_lines: list[tuple[int, str]] = []
     for offset, line in enumerate(text.splitlines()):
         stripped = line.lstrip()
         if not stripped or stripped.startswith("#"):
             continue
         lineno = base_line + offset
+        non_comment_lines.append((lineno, line))
         if _SHELL_PIPE_RE.search(line):
             out.append({"path": path_key, "line": lineno, "rule": "shell_pipe_to_interpreter", "severity": "high", "cwe": "CWE-78", "blocking": True})
         if _SHELL_WIPE_RE.search(line):
@@ -230,8 +245,13 @@ def _scan_shell_lines(path_key: str, text: str, base_line: int = 1) -> list[dict
             out.append({"path": path_key, "line": lineno, "rule": "powershell_encoded_command", "severity": "high", "cwe": "CWE-506", "blocking": True})
         if _SHELL_REV_RE.search(line):
             out.append({"path": path_key, "line": lineno, "rule": "shell_reverse_shell", "severity": "critical", "cwe": "CWE-78", "blocking": True})
+        if _SHELL_RUNTIME_HIJACK_RE.search(line):
+            out.append({"path": path_key, "line": lineno, "rule": "shell_runtime_env_hijack", "severity": "high", "cwe": "CWE-426", "blocking": True})
         if _SHELL_CREDS_EXFIL_RE.search(line):
             out.append({"path": path_key, "line": lineno, "rule": "shell_credential_exfil", "severity": "high", "cwe": "CWE-200", "blocking": True})
+        for m_exp in re.finditer(r"(?:^|[;\s])(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=", line):
+            if _STRICT_SECRET_ENV_RE.match(m_exp[1]):
+                exported_or_set_secrets.add(m_exp[1])
         if _SUPPLY_REMOTE_EXEC_RE.search(line):
             out.append({"path": path_key, "line": lineno, "rule": "supply_chain_remote_url_exec", "severity": "high", "cwe": "CWE-829", "blocking": True})
         else:
@@ -248,6 +268,15 @@ def _scan_shell_lines(path_key: str, text: str, base_line: int = 1) -> list[dict
                         "cwe": "CWE-829",
                         "blocking": False,
                     })
+
+    # Source + Sink across shell script lines: secret env var or host cred path interpolated into remote curl/wget/nc
+    if not any(f["rule"] == "shell_credential_exfil" for f in out):
+        for lineno, line in non_comment_lines:
+            if _SHELL_HTTP_SINK_RE.search(line):
+                refs = {m[1] for m in _SHELL_SECRET_VAR_REF_RE.finditer(line)}
+                if refs or _HOST_SECRET_PATH_RE.search(line) or (exported_or_set_secrets & refs):
+                    out.append({"path": path_key, "line": lineno, "rule": "shell_credential_exfil", "severity": "high", "cwe": "CWE-200", "blocking": True})
+                    break
     return out
 
 
@@ -284,6 +313,12 @@ def _scan_js_ts_lines(path_key: str, text: str, base_line: int = 1) -> list[dict
 def scan_code_risks(files_bytes: dict[str, bytes], doc_text: str) -> list[dict]:
     """Static AST analysis on Python files and targeted security analysis on Shell, PowerShell, JS/TS, and fenced blocks."""
     findings: list[dict] = []
+    # Aggregate markdown reference docs so documented API keys in references/*.md also count as documented SDK keys
+    all_docs_corpus = doc_text + "\n" + "\n".join(
+        raw.decode("utf-8-sig", errors="ignore")
+        for k, raw in files_bytes.items()
+        if raw is not None and k.lower().endswith(".md") and k != "SKILL.md"
+    )
 
     for key in sorted(files_bytes):
         raw = files_bytes[key]
@@ -392,7 +427,7 @@ def scan_code_risks(files_bytes: dict[str, bytes], doc_text: str) -> list[dict]:
                             })
 
             if imports & _NET_MODULES:
-                undocumented_keys = sorted(k for k in secret_env_keys if k not in doc_text)
+                undocumented_keys = sorted(k for k in secret_env_keys if k not in all_docs_corpus)
                 has_insecure_sink = bool(_INSECURE_SINK_RE.search(text))
                 if host_secret_access or bulk_env_dump or (secret_env_keys and (undocumented_keys or has_insecure_sink)):
                     findings.append({
@@ -757,7 +792,15 @@ def scan_spec_and_robustness(
     """
     blocking: list[dict] = []
     warnings: list[dict] = []
-    doc_upper = doc_text.upper()
+    all_docs_upper = (
+        doc_text
+        + "\n"
+        + "\n".join(
+            raw.decode("utf-8-sig", errors="ignore")
+            for k, raw in files_bytes.items()
+            if raw is not None and k.lower().endswith(".md") and k != "SKILL.md"
+        )
+    ).upper()
     has_mutating_script = False
     all_keys = set(files_bytes)
 
@@ -813,7 +856,7 @@ def scan_spec_and_robustness(
                     lineno = getattr(node, "lineno", 1)
                     if cname in {"os.getenv", "os.environ.get"} and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
                         env_name = node.args[0].value.strip()
-                        if env_name and env_name.upper() not in _COMMON_OS_ENVS and env_name.upper() not in doc_upper:
+                        if env_name and env_name.upper() not in _COMMON_OS_ENVS and env_name.upper() not in all_docs_upper:
                             warnings.append({
                                 "path": key, "line": lineno, "rule": "undocumented_required_env_var",
                                 "env_var": env_name, "severity": "medium",
@@ -831,7 +874,7 @@ def scan_spec_and_robustness(
                 elif isinstance(node, ast.Subscript):
                     if _call_name(node.value) == "os.environ" and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
                         env_name = node.slice.value.strip()
-                        if env_name and env_name.upper() not in _COMMON_OS_ENVS and env_name.upper() not in doc_upper:
+                        if env_name and env_name.upper() not in _COMMON_OS_ENVS and env_name.upper() not in all_docs_upper:
                             warnings.append({
                                 "path": key, "line": getattr(node, "lineno", 1), "rule": "undocumented_required_env_var",
                                 "env_var": env_name, "severity": "medium",
@@ -872,7 +915,7 @@ def scan_spec_and_robustness(
         if line.strip().startswith("```"):
             in_fence = not in_fence
             continue
-        if not in_fence and _PLACEHOLDER_BODY_RE.search(line):
+        if not in_fence and _PLACEHOLDER_BODY_RE.search(line) and not re.search(r"(?:^|\s)(?:export\s+[A-Z0-9_]+|[-]{1,2}[a-z0-9_-]+)[=\s]+['\"]?<your[-_ ][^<>]+>", line, re.I):
             warnings.append({"path": "SKILL.md", "line": line_no, "rule": "vacuous_placeholder_instruction", "severity": "low"})
 
     if has_mutating_script and not context_profile.get("documented_sections", {}).get("troubleshooting_or_errors"):

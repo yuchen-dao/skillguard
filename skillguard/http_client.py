@@ -85,6 +85,7 @@ class DiskHTTPCache:
     def __init__(self, cache_dir: Path) -> None:
         self.cache_dir = Path(cache_dir)
         self._lock = threading.Lock()
+        self.last_response_headers: dict[str, str] = {}
 
     def _entry_paths(self, url: str) -> tuple[Path, Path]:
         digest = hashlib.sha256(url.encode("utf-8")).hexdigest()
@@ -144,6 +145,9 @@ class DiskHTTPCache:
             if cached_body is not None:
                 return cached_body[:max_bytes] if max_bytes is not None else cached_body
             raise
+
+        with self._lock:
+            self.last_response_headers = resp_headers
 
         if status == 304 and cached_body is not None:
             updated_meta = {

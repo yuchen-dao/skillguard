@@ -258,8 +258,42 @@ def _score_repo_metadata(repo: dict, anchor: str) -> tuple:
         or ("skill" in desc and ("agent" in desc or "claude" in desc))
     )
     not_archived = int(not repo.get("archived", False))
+    size_kb = int(repo.get("size") or 0)
+    is_compact = int(size_kb <= 5_000)
     stars = min(int(repo.get("stargazers_count") or 0), 5000)
-    return (not_archived, anchor_in_owner_or_name, skill_signal, stars)
+    return (not_archived, anchor_in_owner_or_name, skill_signal, is_compact, stars)
+
+
+_GH_CLI_TOKEN_CACHE: dict[str, object] = {"checked": False, "token": None}
+_GH_CLI_TOKEN_LOCK = threading.Lock()
+
+
+def _probe_github_token(*, force_refresh: bool = False) -> str | None:
+    """Resolve GitHub token from env vars first, falling back to cached `gh auth token` CLI."""
+    for var in ("SKILLGUARD_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"):
+        val = os.environ.get(var, "").strip()
+        if val:
+            return val
+    with _GH_CLI_TOKEN_LOCK:
+        if not force_refresh and _GH_CLI_TOKEN_CACHE["checked"]:
+            tok = _GH_CLI_TOKEN_CACHE["token"]
+            return str(tok) if tok else None
+        tok_val: str | None = None
+        try:
+            proc = subprocess.run(
+                ["gh", "auth", "token"],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                tok_val = proc.stdout.strip().splitlines()[0].strip()
+        except (OSError, subprocess.SubprocessError):
+            tok_val = None
+        _GH_CLI_TOKEN_CACHE["checked"] = True
+        _GH_CLI_TOKEN_CACHE["token"] = tok_val
+        return tok_val
 
 
 def build_github_queries(task: str, keywords: tuple[str, ...] = ()) -> list[str]:
@@ -348,20 +382,69 @@ class OnlineSkillSearcher:
         self._oversized_archives: set[str] = set()
         self._index_cache: dict | None = None
         self._index_cache_path: Path | None = None
+        self._search_rate_limit_until: float = 0.0
+        self._core_rate_limit_remaining: int = 60
+        self._last_rate_limit_notice: str | None = None
         self._http_get_json = http_get_json or self._default_get_json
         self._http_get_bytes = http_get_bytes or self._default_get_bytes
 
     def _headers(self) -> dict[str, str]:
-        hdrs = {"User-Agent": "SkillGuard-Plugin/1.1", "Accept": "application/vnd.github+json"}
-        tok = os.environ.get("SKILLGUARD_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        hdrs = {"User-Agent": "SkillGuard-Plugin/1.2", "Accept": "application/vnd.github+json"}
+        tok = _probe_github_token()
         if tok:
             hdrs["Authorization"] = f"Bearer {tok}"
         return hdrs
 
+    def _record_rate_limit_headers(self, url: str, hdrs: dict[str, str]) -> None:
+        if not hdrs:
+            return
+        res = str(hdrs.get("x-ratelimit-resource") or ("search" if "/search/" in url else "core")).casefold()
+        rem_raw = hdrs.get("x-ratelimit-remaining")
+        reset_raw = hdrs.get("x-ratelimit-reset")
+        try:
+            rem = int(rem_raw) if rem_raw is not None else None
+        except ValueError:
+            rem = None
+        try:
+            reset_ts = float(reset_raw) if reset_raw is not None else (time.time() + 60.0)
+        except ValueError:
+            reset_ts = time.time() + 60.0
+        if res == "core" and rem is not None:
+            self._core_rate_limit_remaining = rem
+        elif res == "search" and rem is not None and rem <= 0:
+            self._search_rate_limit_until = min(max(reset_ts, time.time() + 15.0), time.time() + 300.0)
+            self._last_rate_limit_notice = "GitHub Search API quota exhausted; using local snapshot fallback. Run 'gh auth login' or set GITHUB_TOKEN."
+
+    def _handle_search_rate_limit(self, exc: BaseException) -> bool:
+        code = getattr(exc, "code", None)
+        msg = str(exc).casefold()
+        is_rl = (code in (403, 429)) or ("403" in msg) or ("429" in msg) or ("rate limit" in msg)
+        if not is_rl:
+            return False
+        hdrs = getattr(exc, "headers", None) or {}
+        reset_ts = time.time() + 60.0
+        retry_after = hdrs.get("Retry-After") if hasattr(hdrs, "get") else None
+        reset_hdr = hdrs.get("X-RateLimit-Reset") if hasattr(hdrs, "get") else None
+        if retry_after:
+            try:
+                reset_ts = time.time() + float(retry_after)
+            except ValueError:
+                pass
+        elif reset_hdr:
+            try:
+                reset_ts = float(reset_hdr)
+            except ValueError:
+                pass
+        self._search_rate_limit_until = min(max(reset_ts, time.time() + 15.0), time.time() + 300.0)
+        self._last_rate_limit_notice = "GitHub Search API rate limited (403/429); falling back to local snapshot. Run 'gh auth login' or set GITHUB_TOKEN."
+        return True
+
     def _default_get_json(self, url: str) -> dict:
         assert self._disk_cache is not None
         ttl = 3600 if "/search/repositories" in url else 21_600
-        return self._disk_cache.get_json(url, headers=self._headers(), timeout=self.timeout, ttl_seconds=ttl)
+        res = self._disk_cache.get_json(url, headers=self._headers(), timeout=self.timeout, ttl_seconds=ttl)
+        self._record_rate_limit_headers(url, self._disk_cache.last_response_headers)
+        return res
 
     def _default_get_bytes(self, url: str) -> bytes:
         assert self._disk_cache is not None
@@ -1053,12 +1136,27 @@ class OnlineSkillSearcher:
             or (snapshot_hubs and not strong_snap)
         )
         attempted_repos: set[str] = set()
+        self._last_rate_limit_notice = None
 
         def _live_github_search(
             *,
             exclude_repos: set[str] | None = None,
             round_idx: int = 1,
+            primary_quarantined_hint: bool = False,
+            stats_out: dict | None = None,
         ) -> list[tuple[float, str, str, str, str, list[dict]]]:
+            if stats_out is not None:
+                stats_out.setdefault("had_strong_skill_repo", False)
+                stats_out.setdefault("found_any_skill_md", False)
+                stats_out.setdefault("rate_limited", False)
+
+            if not self._custom_http and time.time() < self._search_rate_limit_until:
+                if stats_out is not None:
+                    stats_out["rate_limited"] = True
+                if self._last_rate_limit_notice and self._last_rate_limit_notice not in errors:
+                    errors.append(self._last_rate_limit_notice)
+                return []
+
             found: list[tuple[float, str, str, str, str, list[dict]]] = []
             search_terms_src = [
                 t
@@ -1085,8 +1183,11 @@ class OnlineSkillSearcher:
             skip_repos = {r.casefold() for r in (exclude_repos or set())} | {h.casefold() for h in self.hubs}
             collected_repos_by_name: dict[str, dict] = {}
             high_signal_repos: set[str] = set()
+            any_skill_signal = False
 
-            for live_q, sort_mode in live_queries:
+            for q_idx, (live_q, sort_mode) in enumerate(live_queries):
+                if not self._custom_http and time.time() < self._search_rate_limit_until:
+                    break
                 q_str = urllib.parse.quote(live_q)
                 url = f"https://api.github.com/search/repositories?q={q_str}&per_page=8"
                 if sort_mode:
@@ -1094,7 +1195,13 @@ class OnlineSkillSearcher:
                 try:
                     search_res = self._http_get_json(url)
                 except Exception as exc:
-                    errors.append(f"github_repo_search: {exc}")
+                    if self._handle_search_rate_limit(exc):
+                        if stats_out is not None:
+                            stats_out["rate_limited"] = True
+                        if self._last_rate_limit_notice and self._last_rate_limit_notice not in errors:
+                            errors.append(self._last_rate_limit_notice)
+                    else:
+                        errors.append(f"github_repo_search: {exc}")
                     break  # Avoid burning extra calls on HTTP 403/429 rate-limit responses
 
                 for it in (search_res.get("items") or [])[:8]:
@@ -1105,37 +1212,77 @@ class OnlineSkillSearcher:
                         continue
                     collected_repos_by_name.setdefault(fn.casefold(), it)
                     md_sc = _score_repo_metadata(it, lead_anchor)
+                    if md_sc[2] == 1:
+                        any_skill_signal = True
                     if md_sc[1] == 1 and md_sc[2] == 1:
                         high_signal_repos.add(fn.casefold())
 
-                # Early-stop search templates once >= 3 high-signal repos matching anchor + skill signals are queued
-                if len(high_signal_repos) >= 3:
+                # Early-stop once >= 2 strong repos (anchor + skill signal) are collected
+                if len(high_signal_repos) >= 2:
+                    break
+                # Skip 3rd Round-1 template when neither of the first 2 searches returned any skill_signal repo
+                if round_idx == 1 and q_idx == 1 and not any_skill_signal and not primary_quarantined_hint:
                     break
 
-            repo_items = sorted(
-                collected_repos_by_name.values(),
-                key=lambda it: _score_repo_metadata(it, lead_anchor),
-                reverse=True,
-            )[:6]
+            if stats_out is not None and high_signal_repos:
+                stats_out["had_strong_skill_repo"] = True
+
+            strong_items: list[dict] = []
+            weak_items: list[dict] = []
+            for it in collected_repos_by_name.values():
+                md_sc = _score_repo_metadata(it, lead_anchor)
+                if md_sc[1] == 1 or md_sc[2] == 1:
+                    strong_items.append(it)
+                elif int(it.get("size") or 0) <= 2_500:
+                    weak_items.append(it)
+
+            strong_items.sort(key=lambda it: _score_repo_metadata(it, lead_anchor), reverse=True)
+            weak_items.sort(key=lambda it: _score_repo_metadata(it, lead_anchor), reverse=True)
+            repo_items = (strong_items + weak_items[:1])[:6]
 
             def _scan_repo(ritem: dict) -> list[tuple[float, str, str, str, str, list[dict]]]:
                 fn = ritem["full_name"]
                 attempted_repos.add(fn.casefold())
                 owner, repo = fn.split("/", 1)
                 repo_meta_toks = set(_split_subtokens(f"{owner} {repo} {ritem.get('description') or ''}"))
-                try:
-                    branch, tree = self._scan_repo_skills_zero_quota(
-                        owner,
-                        repo,
-                        ref=ritem.get("default_branch"),
-                        fallback_api=self._custom_http,
-                    )
-                except Exception:
-                    return []
+                size_kb = int(ritem.get("size") or 0)
+                default_br = ritem.get("default_branch")
+                tree: list[dict] | None = None
+                branch: str = str(default_br or "main")
+
+                # Lightweight Git Tree pre-check for larger (> 4MB) skill repos to avoid blind multi-MB zip downloads
+                if not self._custom_http and size_kb > 4_000 and (
+                    _probe_github_token() is not None or self._core_rate_limit_remaining >= 10
+                ):
+                    try:
+                        t_branch, t_tree = self._get_repo_tree(owner, repo, ref=default_br)
+                        branch = t_branch
+                        if not any(
+                            item["path"] == "SKILL.md" or item["path"].endswith("/SKILL.md")
+                            for item in t_tree
+                        ):
+                            return []
+                        tree = t_tree
+                    except Exception:
+                        tree = None
+
+                if tree is None:
+                    try:
+                        branch, tree = self._scan_repo_skills_zero_quota(
+                            owner,
+                            repo,
+                            ref=default_br,
+                            fallback_api=self._custom_http,
+                        )
+                    except Exception:
+                        return []
+
                 hits_list = []
                 for item in tree:
                     p = item["path"]
                     if p == "SKILL.md" or p.endswith("/SKILL.md"):
+                        if stats_out is not None:
+                            stats_out["found_any_skill_md"] = True
                         pref = p[: -len("SKILL.md")].rstrip("/")
                         path_toks = set(_split_subtokens(f"{owner} {repo} {pref}"))
                         combined = path_toks | repo_meta_toks
@@ -1146,17 +1293,28 @@ class OnlineSkillSearcher:
                             hits_list.append((float(h), owner, repo, branch, pref, tree))
                 return hits_list
 
-            if len(repo_items) <= 1 or self._custom_http:
-                for it in repo_items:
-                    found.extend(_scan_repo(it))
-            else:
-                with ThreadPoolExecutor(max_workers=min(3, len(repo_items))) as pool:
-                    for sub in pool.map(_scan_repo, repo_items):
-                        found.extend(sub)
+            search_deadline = time.monotonic() + 24.0
+            repos_with_anchor_hits: set[str] = set()
+            for r_idx, it in enumerate(repo_items):
+                if not self._custom_http and r_idx >= 1 and time.monotonic() > search_deadline:
+                    break
+                sub = _scan_repo(it)
+                if sub:
+                    found.extend(sub)
+                    if any(x[0] >= 1.5 for x in sub):
+                        repos_with_anchor_hits.add(str(it["full_name"]).casefold())
+                    if len(repos_with_anchor_hits) >= 2 and len(found) >= 2:
+                        break
             return found
 
+        round1_stats: dict = {"had_strong_skill_repo": False, "found_any_skill_md": False, "rate_limited": False}
         if queries and need_live_repo_search:
-            live_hits = _live_github_search(exclude_repos=attempted_repos, round_idx=1)
+            live_hits = _live_github_search(
+                exclude_repos=attempted_repos,
+                round_idx=1,
+                primary_quarantined_hint=False,
+                stats_out=round1_stats,
+            )
             if live_hits and not strong_snap and primary_anchors:
                 # Filter out un-anchored / umbrella / foreign-platform snapshot hits so snapshot IDF never starves live repos
                 candidate_targets = [
@@ -1224,20 +1382,7 @@ class OnlineSkillSearcher:
                     out.append(pkg_item)
             return out
 
-        # Progressive vetting: download top-2 first when top snapshot hit holds a decisive lead
-        downloaded_pkgs: list[dict] = []
-        if strong_snap and len(deduped_targets) > 2 and deduped_targets[0][0] >= 6.0 and deduped_targets[0][0] >= 1.35 * deduped_targets[2][0]:
-            downloaded_pkgs.extend(_run_fetch_batch(deduped_targets[:2]))
-            has_clean_top = any(
-                (p["assessment"]["quality_tier"] in ("A", "B")) and not p["assessment"]["review_reasons"]
-                for p in downloaded_pkgs
-            )
-            if not has_clean_top:
-                downloaded_pkgs.extend(_run_fetch_batch(deduped_targets[2:]))
-        else:
-            downloaded_pkgs.extend(_run_fetch_batch(deduped_targets))
-
-        # If snapshot hits were all quarantined/blocked OR lack a clean match covering the primary anchor, retry live GitHub search
+        # Progressive hit-early-stop vetting: check top-2 first before fetching tail candidates
         def _matches_primary(pkg: dict) -> bool:
             if not primary_anchors:
                 return True
@@ -1250,6 +1395,25 @@ class OnlineSkillSearcher:
                 " ".join(assess.get("context_profile", {}).get("headings", [])),
             ])
             return primary_anchors[0] in set(_split_subtokens(hay))
+
+        def _sufficient_clean_hits(pkgs: list[dict]) -> bool:
+            clean_prim = [
+                p
+                for p in pkgs
+                if (p["assessment"]["quality_tier"] in ("A", "B"))
+                and not p["assessment"]["review_reasons"]
+                and _matches_primary(p)
+                and (not p.get("from_snapshot") or _is_strong_snapshot_match(p["snap_meta"], primary_anchors, query_norm_tokens))
+            ]
+            return len(clean_prim) >= 2 or any(p["assessment"]["quality_tier"] == "A" for p in clean_prim)
+
+        downloaded_pkgs: list[dict] = []
+        if len(deduped_targets) > 2:
+            downloaded_pkgs.extend(_run_fetch_batch(deduped_targets[:2]))
+            if not _sufficient_clean_hits(downloaded_pkgs):
+                downloaded_pkgs.extend(_run_fetch_batch(deduped_targets[2:]))
+        else:
+            downloaded_pkgs.extend(_run_fetch_batch(deduped_targets))
 
         clean_ab = [
             p
@@ -1268,10 +1432,39 @@ class OnlineSkillSearcher:
             and p["path"].rsplit("__", 1)[-1].casefold() == primary_anchors[0]
             for p in downloaded_pkgs
         )
-        # Round 2 live fallback whenever clean_ab lacks a genuine primary-anchor match
-        if not clean_ab and not exact_quarantined and queries and primary_anchors:
+        primary_snap_quarantined_early = any(
+            p.get("from_snapshot")
+            and (p["assessment"]["quality_tier"] == "D" or bool(p["assessment"]["review_reasons"]))
+            and _matches_primary(p)
+            for p in downloaded_pkgs
+        )
+        live_quarantined_anchor = any(
+            not p.get("from_snapshot")
+            and (p["assessment"]["quality_tier"] == "D" or bool(p["assessment"]["review_reasons"]))
+            and _matches_primary(p)
+            for p in downloaded_pkgs
+        )
+        should_run_round2 = (
+            not clean_ab
+            and not exact_quarantined
+            and bool(queries)
+            and bool(primary_anchors)
+            and not round1_stats.get("rate_limited")
+            and (
+                not need_live_repo_search
+                or primary_snap_quarantined_early
+                or live_quarantined_anchor
+                or round1_stats["found_any_skill_md"]
+                or round1_stats["had_strong_skill_repo"]
+            )
+        )
+        if should_run_round2:
             live_extra = _dedupe_and_rank(
-                _live_github_search(exclude_repos=attempted_repos, round_idx=(2 if need_live_repo_search else 1))
+                _live_github_search(
+                    exclude_repos=attempted_repos,
+                    round_idx=(2 if need_live_repo_search else 1),
+                    primary_quarantined_hint=primary_snap_quarantined_early,
+                )
             )
             already = {(t[1], t[2], t[4]) for t in deduped_targets}
             live_new = [t for t in live_extra if (t[1], t[2], t[4]) not in already][:4]
@@ -1329,7 +1522,7 @@ class OnlineSkillSearcher:
                     for p in pruned_pkgs
                     if (p["assessment"]["quality_tier"] == "D") or bool(p["assessment"]["review_reasons"])
                 ]
-                return {
+                out_blocked = {
                     "queries_used": queries,
                     "used_llm_refiner": refinement["used_llm"],
                     "candidates_downloaded": len(downloaded_pkgs),
@@ -1339,7 +1532,10 @@ class OnlineSkillSearcher:
                     "quarantined_blocked": review_only,
                     "errors": errors,
                 }
-            return {
+                if self._last_rate_limit_notice:
+                    out_blocked["rate_limit_notice"] = self._last_rate_limit_notice
+                return out_blocked
+            out_empty = {
                 "queries_used": queries,
                 "used_llm_refiner": refinement["used_llm"],
                 "candidates_downloaded": 0,
@@ -1348,6 +1544,9 @@ class OnlineSkillSearcher:
                 "quarantined_blocked": [],
                 "errors": errors,
             }
+            if self._last_rate_limit_notice:
+                out_empty["rate_limit_notice"] = self._last_rate_limit_notice
+            return out_empty
 
         cat = {
             "schema_version": 4,
@@ -1371,7 +1570,7 @@ class OnlineSkillSearcher:
                 c["source_url"] = meta.get("source_url")
                 c["assessment"] = meta.get("assessment")
 
-        return {
+        res_payload = {
             "queries_used": queries,
             "used_llm_refiner": refinement["used_llm"],
             "candidates_downloaded": len(downloaded_pkgs),
@@ -1380,3 +1579,6 @@ class OnlineSkillSearcher:
             "quarantined_blocked": ranked["review"],
             "errors": errors,
         }
+        if self._last_rate_limit_notice:
+            res_payload["rate_limit_notice"] = self._last_rate_limit_notice
+        return res_payload
