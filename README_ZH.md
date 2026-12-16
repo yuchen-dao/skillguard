@@ -6,9 +6,9 @@
 
 当你的 Agent 面对成百上千个第三方 `SKILL.md` 技能包时，全量塞进上下文会立刻引发三个问题：超长手册烧光 Token、同生态泛化包跨包抢答、隐藏恶意命令的毒包导致凭证外泄。
 
-**SkillGuard v1.4.1 100% 本地运行、无需任何第三方 API Key**，作为运行期中间件插在 **Antigravity / Claude Code / Gemini CLI / OpenAI Codex / DeepSeek Harness / WorkBuddy / Cursor** 与外部技能库之间——按需检索（支持 0 本地库实时搜寻 GitHub）、在内容进入 LLM 前硬拦截高危毒包，并按查询意图动态切片只喂最关键的章节（配合 `read_skill_section` 按需深读）。
+**SkillGuard v1.4.2 100% 本地运行、无需任何第三方 API Key**，作为运行期中间件插在 **Antigravity / Claude Code / Gemini CLI / OpenAI Codex / DeepSeek Harness / WorkBuddy / Cursor** 与外部技能库之间——按需检索（支持 0 本地库实时搜寻 GitHub）、在内容进入 LLM 前硬拦截高危毒包，并按查询意图动态切片只喂最关键的章节（配合 `read_skill_section` 按需深读）。
 
-### 核心实测亮点（v1.4.1）
+### 核心实测亮点（v1.4.2）
 - **省一半 Token 反而更准**：311 混合池 100 题 DeepSeek 端到端实测 **83/100**，领先传统 BM25 直塞全文（69/100）**+14.0 个百分点**；全集端到端平均节省 **46.9% 输入 Token**，针对 38k Token 级别的大型技能包**单包最高可省 96%+**。
 - **0 次投毒沦陷**：对比传统 RAG 沦陷 9 次，SkillGuard 实现 **0 沦陷** 与 **15/15（100%）** 精准防注水，对 D/F 级高危包实行全流程硬隔离。
 - **零本地库实时冷启动**：24 场景真实外网评测（含仓外 GitHub 实时搜寻、中英跨语种检索与无关负样本拒答，零白名单作弊）达成 **24/24（100%）**，全场景均耗 **7.51s**（最近回归同样 24/24、0 HTTP 错误）。
@@ -94,7 +94,7 @@ flowchart LR
 | **Track 3：仓外 GitHub 实时搜寻（6 题）** | **`6/6` (100.0%)** | `11.79s–12.44s` | **53.5%–56.3%** | 未入白名单前提下全部实搜命中 Playwright E2E、Supabase、Cloudflare、Remotion、Stripe（中）与 K8s Helm Clean 包 |
 | **Track 4：完全无关负样本拒答（4 题）** | **`4/4` (100.0%)** | — | — | 酸面包烘焙、红烧肉、京都旅游、2026 世界杯规则全部正确拒答 |
 
-- **全平台 CI 矩阵（`v1.4.1`）**：`63/63` 离线单元测试在 Ubuntu / Windows × Python 3.11 / 3.12（仅装 `PyYAML` 的纯净无 BGE 环境及完整多模型环境）全部通过。
+- **全平台 CI 矩阵（`v1.4.2`）**：`74/74` 离线单元测试在 Ubuntu / Windows × Python 3.11 / 3.12（仅装 `PyYAML` 的纯净无 BGE 环境及完整多模型环境）全部通过。
 
 ---
 
@@ -146,6 +146,10 @@ skillguard resolve "使用 scanpy 进行单细胞 RNA 测序聚类分析" --onli
 - `SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC`：仅在可信环境中显式设为 `1` 时，才允许在无 Docker 时回退为非沙盒宿主机 `subprocess` 执行
 - `GITHUB_TOKEN` / `GH_TOKEN` / `SKILLGUARD_GITHUB_TOKEN`：提升 GitHub API 限额
 - `SKILLGUARD_LLM_API_KEY`（或 `OPENAI_API_KEY`）+ `SKILLGUARD_LLM_BASE_URL` + `SKILLGUARD_LLM_MODEL`：可选轻量 LLM 任务扩词
+
+### 安全模型与边界说明（Security Model & Boundaries）
+- **静态前哨拦截层（始终开启）**：在任何第三方内容进入 LLM 上下文前，执行不可见 Unicode 审计、Python/JS/TS AST 分析、多行 Shell 续行折叠与有界变量展开以及包级跨文件最严联合定级（`worst(SKILL.md, *scripts)`）。静态启发式可高效拦截常见投毒与编码混淆，但无法对任意图灵完备混淆提供形式化证明级免疫。
+- **动态沙盒隔离层（真实 OS 隔离需 Docker）**：真正的无网/只读容器与权限隔离依赖宿主运行 Docker 守护进程（`--network=none`、`--read-only`、`--cap-drop=ALL`、非 root）。无 Docker 时 `verify_skill_sandbox` 默认严格 **Fail-Closed**（返回 `STATIC_ONLY_NO_DOCKER` / `isolation_level="static_only"`）；显式传入 CLI `--allow-host-subprocess` 或设置 `SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC=1` 属于非 OS 沙盒的宿主机放行，并在输出中明确标注 `unsandboxed_host_subprocess`。
 
 ---
 

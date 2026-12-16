@@ -172,11 +172,21 @@ def main(argv: list[str] | None = None) -> int:
             quota_mb = float(os.environ.get("SKILLGUARD_MAX_CACHE_MB", "50"))
         except ValueError:
             quota_mb = 50.0
+        snap_generated_at = None
+        if snap_path and snap_path.is_file():
+            try:
+                import gzip
+
+                with gzip.open(snap_path, "rt", encoding="utf-8") as fh:
+                    snap_generated_at = json.load(fh).get("generated_at_utc")
+            except (OSError, ValueError):
+                snap_generated_at = None
         diag = {
             "version": __version__,
             "python": sys.version.split()[0],
             "snapshot_path": str(snap_path) if snap_path else None,
             "snapshot_exists": bool(snap_path and snap_path.is_file()),
+            "snapshot_generated_at_utc": snap_generated_at,
             "vendor_rules_dir": str(VENDOR_RULES_DIR),
             "vendor_rules_exists": VENDOR_RULES_DIR.is_dir(),
             "rules_asset_path": str(rules_path) if rules_path else None,

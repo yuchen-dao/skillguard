@@ -242,7 +242,7 @@ class SkillLibraryManager:
                 "message": "No local skill met the relevance and quality bar, and online search is disabled.",
             }
 
-        online = self.searcher.search_and_vet_online(task, keywords=keywords, use_llm=use_llm, max_candidates=5)
+        online = self.searcher.search_and_vet_online(task, keywords=keywords, use_llm=use_llm, max_candidates=8)
         vetted_online: list[dict] = []
         skipped_low_tier: list[dict] = []
         if not online.get("abstained"):

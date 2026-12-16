@@ -56,6 +56,51 @@ _ZH_BRIDGE_GENERIC_EN = frozenset({
 })
 
 
+_GENERIC_CONTAINER_NOUNS = frozenset({
+    "file", "files", "text", "string", "data", "line", "lines",
+    "input", "output", "folder", "directory", "content", "document", "documents",
+})
+_GENERIC_TECH_FACETS = frozenset({
+    "auth", "authentication", "authorization", "login", "oauth", "jwt", "token",
+    "security", "row", "level", "policy", "policies", "database", "db", "sql",
+    "query", "api", "rest", "client", "server", "sdk", "config", "setup", "deploy",
+    "deployment", "browser", "test", "tests", "testing", "payment", "payments",
+    "billing", "webhook", "webhooks", "end",
+})
+_LIGHT_STEM_PROTECTED = frozenset({
+    "aws", "css", "k8s", "ios", "dns", "tls", "rls", "redis", "pandas", "keras",
+    "postgres", "postgresql", "nextjs", "nodejs", "express", "cypress", "prisma",
+    "pytest", "embeddings", "kubernetes", "analytics", "metrics", "graphql",
+    "devops", "mlops", "oauth", "https", "flask", "fastapi", "pytorch", "tensorflow",
+    "scvi", "scanpy", "anndata", "rdkit", "zotero", "pyzotero", "fictiv", "supabase",
+    "playwright", "stripe", "cloudflare", "remotion", "netlify", "vercel", "expo",
+})
+
+
+def _light_en_stem(token: str) -> str:
+    """Zero-dependency symmetric English inflection normalizer protecting technical identifiers."""
+    w = token.casefold()
+    if len(w) < 4 or not w.isascii() or not any(ch.isalpha() for ch in w) or w in _LIGHT_STEM_PROTECTED:
+        return w
+    if len(w) >= 5 and w.endswith("ies"):
+        return w[:-3] + "y"
+    if len(w) >= 5 and w.endswith(("ches", "shes", "xes", "zes", "ses")):
+        return w[:-2]
+    if len(w) >= 4 and w.endswith("s") and not w.endswith(("ss", "us", "is")):
+        return w[:-1]
+    if len(w) >= 6 and w.endswith("ing"):
+        stem = w[:-3]
+        if len(stem) >= 3 and stem[-1] == stem[-2] and stem[-1] not in "lsz":
+            stem = stem[:-1]
+        return stem
+    if len(w) >= 5 and w.endswith("ed") and not w.endswith(("eed", "ied")):
+        stem = w[:-2]
+        if len(stem) >= 3 and stem[-1] == stem[-2] and stem[-1] not in "lsz":
+            stem = stem[:-1]
+        return stem
+    return w
+
+
 def _tokenize(text: str) -> list[str]:
     low = text.casefold()
     words = re.findall(r"[a-z0-9]+", low)
@@ -99,8 +144,10 @@ def select_candidates(
                 rel_map[src].append({"kind": kind, "target": dst, "status": edge.get("status")})
 
     doc_tokens_list: list[Counter[str]] = []
+    doc_stem_tokens_list: list[Counter[str]] = []
     doc_lengths: list[int] = []
     literal_vocab_per_pkg: list[set[str]] = []
+    literal_stems_per_pkg: list[set[str]] = []
     chunks_per_pkg: list[list[str]] = []
 
     for pkg in packages:
@@ -129,22 +176,31 @@ def select_candidates(
             (pkg["path"].replace("/", " ").replace("-", " "), 1),
         ]
         tf: Counter[str] = Counter()
+        stem_tf: Counter[str] = Counter()
         lit_set: set[str] = set()
         for text_part, weight in field_pairs:
             toks = _tokenize(text_part)
             lit_set.update(toks)
             for tok in toks:
                 tf[tok] += weight
+                st = _light_en_stem(tok)
+                if st:
+                    stem_tf[st] += weight
         doc_tokens_list.append(tf)
+        doc_stem_tokens_list.append(stem_tf)
         doc_lengths.append(sum(tf.values()))
         literal_vocab_per_pkg.append(lit_set)
+        literal_stems_per_pkg.append({_light_en_stem(t) for t in lit_set})
 
     n_docs = len(packages)
     avgdl = (sum(doc_lengths) / n_docs) if n_docs else 1.0
     df: Counter[str] = Counter()
-    for tf in doc_tokens_list:
+    stem_df: Counter[str] = Counter()
+    for tf, stf in zip(doc_tokens_list, doc_stem_tokens_list):
         for tok in tf:
             df[tok] += 1
+        for stok in stf:
+            stem_df[stok] += 1
 
     _LIGHT_QUERY_VERBS = frozenset({
         "use", "using", "generate", "produce", "edit", "create", "make", "build", "conduct",
@@ -219,19 +275,27 @@ def select_candidates(
     k1 = 1.5
     b = 0.75
     bm25_scores: list[float] = []
-    for tf, dl in zip(doc_tokens_list, doc_lengths):
+    for tf, stem_tf, dl in zip(doc_tokens_list, doc_stem_tokens_list, doc_lengths):
         if dl == 0:
             bm25_scores.append(0.0)
             continue
         score = 0.0
         for tok, qw in q_weights.items():
             f = tf.get(tok, 0)
-            if f <= 0:
-                continue
-            n_df = df.get(tok, 0)
-            idf = math.log(1.0 + (n_docs - n_df + 0.5) / (n_df + 0.5))
-            denom = f + k1 * (1.0 - b + b * (dl / avgdl))
-            score += qw * idf * (f * (k1 + 1.0)) / denom
+            if f > 0:
+                n_df = df.get(tok, 0)
+                idf = math.log(1.0 + (n_docs - n_df + 0.5) / (n_df + 0.5))
+                denom = f + k1 * (1.0 - b + b * (dl / avgdl))
+                score += qw * idf * (f * (k1 + 1.0)) / denom
+            else:
+                st = _light_en_stem(tok)
+                sf = stem_tf.get(st, 0)
+                if st != tok and sf > 0:
+                    eff_f = 0.65 * sf
+                    n_df = stem_df.get(st, 0)
+                    idf = math.log(1.0 + (n_docs - n_df + 0.5) / (n_df + 0.5))
+                    denom = eff_f + k1 * (1.0 - b + b * (dl / avgdl))
+                    score += qw * idf * (eff_f * (k1 + 1.0)) / denom
         bm25_scores.append(score)
 
     bm25_pos_indices = [i for i, s in enumerate(bm25_scores) if s > 0]
@@ -299,12 +363,18 @@ def select_candidates(
         and len(t) >= 2
     ]
     has_zh_chars = bool(re.search(r"[\u3400-\u9fff]", raw_query))
-    salient_en_terms = {
+    raw_salient_en = {
         t for t in ascii_q_tokens
         if t not in _GENERIC_META_TOKENS and any(ch.isalpha() for ch in t) and len(t) >= 3
     }
+    concrete_salient_en = {t for t in raw_salient_en if t not in _GENERIC_CONTAINER_NOUNS}
+    salient_en_terms = concrete_salient_en if concrete_salient_en else raw_salient_en
+    primary_entity_anchors = {
+        t for t in salient_en_terms if t not in _GENERIC_TECH_FACETS
+    }
     enforce_abstention_gate = bool(
-        (enable_neural_bge and dense_scores and (len(content_en_tokens) >= 4 or len(content_zh_pairs) >= 3))
+        (enable_neural_bge and dense_scores and (len(content_en_tokens) >= 4 or len(content_zh_pairs) >= 3 or bool(primary_entity_anchors)))
+        or (not dense_scores and (bool(salient_en_terms) or bool(primary_anchors) or bool(content_zh_pairs) or has_zh_chars))
         or (n_docs <= 15 and (primary_anchors or len(content_zh_pairs) >= 3 or has_zh_chars or bool(salient_en_terms)))
     )
     anchor_list = [str(a).casefold() for a in (primary_anchors or ()) if str(a).strip()]
@@ -342,6 +412,7 @@ def select_candidates(
     for i in candidate_indices:
         pkg = packages[i]
         lit_set = literal_vocab_per_pkg[i]
+        lit_stems = literal_stems_per_pkg[i]
         if enforce_abstention_gate:
             d_cos = dense_scores.get(i, 0.0)
             if content_zh_pairs or zh_tech_hits:
@@ -404,15 +475,23 @@ def select_candidates(
                 ):
                     continue
             else:
+                sal_hits = {t for t in salient_en_terms if (t in lit_set) or (_light_en_stem(t) in lit_stems)}
+                entity_hits = {
+                    t for t in primary_entity_anchors
+                    if (t in lit_set)
+                    or (_light_en_stem(t) in lit_stems)
+                    or any(al in lit_set for al in DOMAIN_ALIASES.get(t, ()))
+                }
+                if primary_entity_anchors and not entity_hits:
+                    continue
                 if n_docs <= 15 and lead_anchor_valid and not _matches_lead_anchor(lit_set) and d_cos < 0.68:
                     continue
                 spec_en_hits = {t for t in (set(content_en_tokens) & lit_set) if t not in _GENERIC_META_TOKENS}
-                if d_cos < 0.56 and len(spec_en_hits) <= 1:
+                if dense_scores and d_cos < 0.56 and len(spec_en_hits) <= 1 and not (len(primary_entity_anchors) > 0 and entity_hits and len(sal_hits) >= len(salient_en_terms)):
                     continue
                 if dense_scores and n_docs <= 15 and len(content_en_tokens) >= 5 and len(spec_en_hits) <= 2 and d_cos < 0.65:
                     continue
                 if not dense_scores:
-                    sal_hits = salient_en_terms & lit_set
                     if salient_en_terms and not sal_hits:
                         continue
                     if n_docs >= 20 and bm25_scores[i] < 1.65:

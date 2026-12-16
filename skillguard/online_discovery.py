@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -63,6 +64,8 @@ _GENERIC_TECH_TERMS = frozenset({
     "code", "script", "scripts", "compute", "workloads", "workload", "image", "images", "video",
     "audio", "text", "model", "models", "database", "db", "query", "search", "build", "run",
     "check", "test", "tests", "browser", "dev", "ops", "infra", "config", "setup", "guide", "end-to-end", "end",
+    "auth", "authentication", "authorization", "login", "oauth", "jwt", "token", "security",
+    "row", "level", "billing", "payment", "payments", "metric", "metrics", "analytics",
 })
 _SECONDARY_FRAMEWORK_TERMS = frozenset({
     "react", "python", "typescript", "javascript", "node", "nodejs", "js", "ts", "yaml", "json", "sql", "postgres", "postgresql",
@@ -217,6 +220,14 @@ def _extract_query_components(task: str, keywords: tuple[str, ...] = ()) -> tupl
 
     core = list(dict.fromkeys([*en_tokens, *zh_tech_tokens, *cedict_tokens]))
     aliases: list[str] = []
+    low_raw = raw.casefold()
+    if "row level security" in low_raw or "row-level security" in low_raw:
+        if "rls" not in core and "rls" not in aliases:
+            aliases.append("rls")
+    elif "rls" in core:
+        for t in ("row", "security"):
+            if t not in core and t not in aliases:
+                aliases.append(t)
     for tok in core:
         for al in DOMAIN_ALIASES.get(tok, ()):
             if al not in core and al not in aliases and _has_alpha_and_not_pure_number(al):
@@ -789,34 +800,39 @@ class OnlineSkillSearcher:
                 return rel, blob
 
             prefetched: dict[str, bytes] = {}
-            doc_text = ""
-            if len(skill_files) > _MAX_FILES_PER_SKILL:
-                md_res = _fetch_one("SKILL.md")
-                if md_res is None:
-                    return None
-                prefetched["SKILL.md"] = md_res[1]
-                doc_text = md_res[1].decode("utf-8", errors="ignore")
-
-            selected_files = prioritize_skill_files(skill_files, doc_text=doc_text, cap=_MAX_FILES_PER_SKILL)
-            to_fetch = [r for r in selected_files if r not in prefetched]
-
-            results: list[tuple[str, bytes] | None] = [("SKILL.md", prefetched["SKILL.md"])] if "SKILL.md" in prefetched else []
-            if to_fetch:
-                if len(to_fetch) <= 1 or self._custom_http:
-                    results.extend(_fetch_one(rel) for rel in to_fetch)
-                else:
-                    with ThreadPoolExecutor(max_workers=min(4, len(to_fetch))) as pool:
-                        results.extend(pool.map(_fetch_one, to_fetch))
-
-            if not self._custom_http and any(r is None for r in results):
+            md_res = _fetch_one("SKILL.md")
+            if md_res is None or not md_res[1].strip():
                 shutil.rmtree(dest_root, ignore_errors=True)
                 return None
+            prefetched["SKILL.md"] = md_res[1]
+            doc_text = md_res[1].decode("utf-8", errors="ignore")
+
+            selected_files = prioritize_skill_files(skill_files, doc_text=doc_text, cap=_MAX_FILES_PER_SKILL)
+            to_fetch = [r for r in selected_files if r != "SKILL.md"]
+
+            aux_results: dict[str, tuple[str, bytes] | None] = {}
+            if to_fetch:
+                if len(to_fetch) <= 1 or self._custom_http:
+                    for rel in to_fetch:
+                        aux_results[rel] = _fetch_one(rel)
+                else:
+                    with ThreadPoolExecutor(max_workers=min(4, len(to_fetch))) as pool:
+                        for rel, res in zip(to_fetch, pool.map(_fetch_one, to_fetch)):
+                            aux_results[rel] = res
+
+            skipped_files = [rel for rel, res in aux_results.items() if res is None]
+            if skipped_files:
+                print(
+                    f"[skillguard] partial_fetch for {owner}/{repo}/{norm_prefix or '.'}: "
+                    f"kept SKILL.md, skipped {len(skipped_files)} aux file(s)",
+                    file=sys.stderr,
+                )
+
+            results: list[tuple[str, bytes]] = [("SKILL.md", prefetched["SKILL.md"])]
+            results.extend(res for res in aux_results.values() if res is not None)
 
             dest_resolved = dest_root.resolve()
-            for res in results:
-                if res is None:
-                    continue
-                rel, blob = res
+            for rel, blob in results:
                 out_path = (dest_root / rel).resolve()
                 if not out_path.is_relative_to(dest_resolved):
                     continue
@@ -825,14 +841,18 @@ class OnlineSkillSearcher:
                 downloaded += 1
 
         if not (dest_root / "SKILL.md").is_file() or downloaded == 0:
+            shutil.rmtree(dest_root, ignore_errors=True)
             return None
 
+        partial_fetch = bool(locals().get("skipped_files"))
         prov = {
             "source_repo": f"{owner}/{repo}",
             "branch": branch,
             "skill_prefix": norm_prefix,
             "source_url": f"https://github.com/{owner}/{repo}/tree/{branch}/{norm_prefix}".rstrip("/"),
             "downloaded_files": downloaded,
+            "partial_fetch": partial_fetch,
+            "skipped_files": list(locals().get("skipped_files") or []),
             "fetched_at_unix": now_unix,
         }
         prov_path.write_text(json.dumps(prov, indent=2), encoding="utf-8")
@@ -1198,6 +1218,14 @@ class OnlineSkillSearcher:
                 if _has_alpha_and_not_pure_number(t)
             ]
             lead_anchor = search_terms_src[0] if search_terms_src else ""
+            secondary_facets = [
+                t
+                for t in [*alias_tokens, *core_tokens]
+                if t != lead_anchor
+                and t in (_GENERIC_TECH_TERMS | {"rls"})
+                and t not in ("test", "tests", "guide", "build", "run", "check", "app", "web", "code", "end")
+                and _has_alpha_and_not_pure_number(t)
+            ]
             # Tuples of (query_string, sort_mode_or_none)
             live_queries: list[tuple[str, str | None]] = []
             if lead_anchor:
@@ -1205,11 +1233,15 @@ class OnlineSkillSearcher:
                     live_queries.append((f"{lead_anchor} agent skills size:<=60000", "stars"))
                     live_queries.append((f"{lead_anchor} SKILL.md size:<=60000", None))
                     live_queries.append((f"{lead_anchor} skills size:<=60000", None))
+                    if secondary_facets:
+                        live_queries.append((f"{lead_anchor} {secondary_facets[0]} skill size:<=60000", None))
                 else:
                     live_queries.append((f"{lead_anchor} claude skill size:<=60000", None))
                     live_queries.append((f"{lead_anchor} mcp skill size:<=60000", None))
                     if len(search_terms_src) > 1:
                         live_queries.append((f"{lead_anchor} {search_terms_src[1]} skill size:<=60000", None))
+                    elif secondary_facets:
+                        live_queries.append((f"{lead_anchor} {secondary_facets[0]} skills size:<=60000", None))
             elif queries:
                 live_queries.append((f"{queries[0]} skill size:<=60000", None))
 
@@ -1364,19 +1396,29 @@ class OnlineSkillSearcher:
         def _dedupe_and_rank(raw_targets: list[tuple[float, str, str, str, str, list[dict]]]) -> list[tuple[float, str, str, str, str, list[dict]]]:
             ordered = sorted(raw_targets, key=lambda t: (-t[0], _prefix_priority(t[4]), t[1], t[2]))
             deduped: list[tuple[float, str, str, str, str, list[dict]]] = []
+            deferred: list[tuple[float, str, str, str, str, list[dict]]] = []
             seen_keys: set[tuple[str, str, str]] = set()
             seen_leaf_per_repo: set[tuple[str, str, str]] = set()
+            repo_counts: Counter[tuple[str, str]] = Counter()
             for sc, owner, repo, branch, pref, tree in ordered:
                 key = (owner, repo, pref)
                 leaf = (PurePosixPath(pref).name if pref else repo).casefold()
-                leaf_key = (owner.casefold(), repo.casefold(), leaf)
+                repo_id = (owner.casefold(), repo.casefold())
+                leaf_key = (*repo_id, leaf)
                 if key in seen_keys or leaf_key in seen_leaf_per_repo:
                     continue
                 seen_keys.add(key)
                 seen_leaf_per_repo.add(leaf_key)
-                deduped.append((sc, owner, repo, branch, pref, tree))
-                if len(deduped) >= max_candidates:
-                    break
+                item = (sc, owner, repo, branch, pref, tree)
+                if repo_counts[repo_id] < 2:
+                    deduped.append(item)
+                    repo_counts[repo_id] += 1
+                    if len(deduped) >= max_candidates:
+                        break
+                else:
+                    deferred.append(item)
+            if len(deduped) < max_candidates and deferred:
+                deduped.extend(deferred[: max_candidates - len(deduped)])
             return deduped
 
         deduped_targets = _dedupe_and_rank(candidate_targets)
@@ -1501,7 +1543,7 @@ class OnlineSkillSearcher:
                 )
             )
             already = {(t[1], t[2], t[4]) for t in deduped_targets}
-            live_new = [t for t in live_extra if (t[1], t[2], t[4]) not in already][:4]
+            live_new = [t for t in live_extra if (t[1], t[2], t[4]) not in already][: max(4, max_candidates)]
             if live_new:
                 downloaded_pkgs.extend(_run_fetch_batch(live_new))
 

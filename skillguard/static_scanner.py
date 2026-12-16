@@ -230,7 +230,33 @@ def _is_truthy_const(node: ast.AST) -> bool:
     return isinstance(node, ast.Constant) and bool(node.value)
 
 
-def _scan_shell_lines(path_key: str, text: str, base_line: int = 1) -> list[dict]:
+_SHELL_LITERAL_ASSIGN_RE = re.compile(
+    r"(?:^|[;\n])[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(\"([^\"\n$]{1,256})\"|'([^'\n]{1,256})'|([^\s;|&$`\"']{1,128}))"
+)
+
+
+def _normalize_shell_block(text: str) -> str:
+    """Fold backslash/pipe line continuations and bounded simple literal shell variables (max 32 vars / 64KB)."""
+    capped = text[:65_536] if len(text) > 65_536 else text
+    norm = re.sub(r"\\\r?\n[ \t]*", " ", capped)
+    norm = re.sub(r"(\|\||&&|\||;)[ \t]*\r?\n[ \t]*", r"\1 ", norm)
+    vars_map: dict[str, str] = {}
+    for m in _SHELL_LITERAL_ASSIGN_RE.finditer(norm):
+        if len(vars_map) >= 32:
+            break
+        val = m[3] if m[3] is not None else (m[4] if m[4] is not None else (m[5] or ""))
+        if val:
+            vars_map[m[1]] = val
+    if vars_map:
+        norm = re.sub(
+            r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)\b",
+            lambda m: vars_map.get(m[1] or m[2], m[0]),
+            norm,
+        )
+    return norm
+
+
+def _scan_shell_lines_raw(path_key: str, text: str, base_line: int = 1) -> list[dict]:
     out: list[dict] = []
     exported_or_set_secrets: set[str] = set()
     non_comment_lines: list[tuple[int, str]] = []
@@ -282,6 +308,19 @@ def _scan_shell_lines(path_key: str, text: str, base_line: int = 1) -> list[dict
                 if refs or _HOST_SECRET_PATH_RE.search(line) or (exported_or_set_secrets & refs):
                     out.append({"path": path_key, "line": lineno, "rule": "shell_credential_exfil", "severity": "high", "cwe": "CWE-200", "blocking": True})
                     break
+    return out
+
+
+def _scan_shell_lines(path_key: str, text: str, base_line: int = 1) -> list[dict]:
+    out = _scan_shell_lines_raw(path_key, text, base_line=base_line)
+    norm = _normalize_shell_block(text)
+    if norm != text:
+        seen_rules = {(f["path"], f["rule"]) for f in out}
+        for nf in _scan_shell_lines_raw(path_key, norm, base_line=base_line):
+            key = (nf["path"], nf["rule"])
+            if key not in seen_rules:
+                out.append(nf)
+                seen_rules.add(key)
     return out
 
 
