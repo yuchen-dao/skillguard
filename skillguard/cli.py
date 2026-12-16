@@ -14,7 +14,7 @@ from .engine import ProgressiveEvaluationPipeline, assess_skill, VENDOR_RULES_DI
 from .library_manager import SkillLibraryManager
 from .mcp_server import SkillGuardMCPServer, main as mcp_main
 from .online_discovery import default_public_index_path
-from .paths import get_cache_dir, resolve_asset_path
+from .paths import get_cache_dir, get_cache_usage_bytes, resolve_asset_path
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -62,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     p_sbx.add_argument("--mode", choices=["auto", "docker", "subprocess"], default="auto")
     p_sbx.add_argument("--timeout", type=int, default=15)
     p_sbx.add_argument("--apply-feedback", action="store_true")
+    p_sbx.add_argument("--allow-host-subprocess", action="store_true", help="Allow unsandboxed host subprocess fallback if Docker is unavailable.")
     p_sbx.add_argument("--json", action="store_true")
 
     sub.add_parser("status", help="Show local curated library health and model/online readiness.")
@@ -127,7 +128,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "verify-sandbox" and Path(args.target).exists():
         from .sandbox_runner import run_tier3_sandbox_probe
 
-        out = run_tier3_sandbox_probe(args.target, mode=args.mode, timeout_sec=args.timeout)
+        out = run_tier3_sandbox_probe(
+            args.target,
+            mode=args.mode,
+            timeout_sec=args.timeout,
+            allow_host_subprocess=args.allow_host_subprocess,
+            caller_context="cli",
+        )
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
 
@@ -160,6 +167,11 @@ def main(argv: list[str] | None = None) -> int:
         except FileNotFoundError:
             rules_path = None
         cache_dir = get_cache_dir()
+        usage_mb = round(get_cache_usage_bytes(Path.home() / ".skillguard") / (1024 * 1024), 2)
+        try:
+            quota_mb = float(os.environ.get("SKILLGUARD_MAX_CACHE_MB", "50"))
+        except ValueError:
+            quota_mb = 50.0
         diag = {
             "version": __version__,
             "python": sys.version.split()[0],
@@ -169,6 +181,8 @@ def main(argv: list[str] | None = None) -> int:
             "vendor_rules_exists": VENDOR_RULES_DIR.is_dir(),
             "rules_asset_path": str(rules_path) if rules_path else None,
             "cache_dir": str(cache_dir),
+            "cache_usage_mb": usage_mb,
+            "cache_quota_mb": quota_mb,
             "github_token_configured": bool(os.environ.get("SKILLGUARD_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")),
         }
         print(json.dumps(diag, ensure_ascii=False, indent=2))
@@ -222,6 +236,8 @@ def main(argv: list[str] | None = None) -> int:
             mode=args.mode,
             timeout_sec=args.timeout,
             apply_feedback=args.apply_feedback,
+            allow_host_subprocess=args.allow_host_subprocess,
+            caller_context="cli",
         )
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0

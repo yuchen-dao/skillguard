@@ -131,8 +131,10 @@ def run_tier3_sandbox_probe(
     *,
     mode: str = "auto",
     timeout_sec: int = 15,
+    allow_host_subprocess: bool = False,
+    caller_context: str = "cli",
 ) -> dict:
-    """Safely verify shortlisted A/B/C skills inside an isolated temp sandbox (refuses D-tier skills)."""
+    """Safely verify shortlisted A/B/C skills inside Docker (fail-closed if Docker unavailable unless opted in)."""
     src = Path(skill_dir)
     rep = assessment or assess_skill(src)
     pkg_name = str(rep.get("name") or src.name)
@@ -142,6 +144,7 @@ def run_tier3_sandbox_probe(
             "schema": "tier3-sandbox-eval-v1",
             "package": pkg_name,
             "mode": "refused",
+            "isolation_level": "blocked",
             "executed": False,
             "verdict": "REFUSED_D_TIER",
             "review_reasons": list(rep.get("review_reasons") or []),
@@ -155,6 +158,7 @@ def run_tier3_sandbox_probe(
             "schema": "tier3-sandbox-eval-v1",
             "package": pkg_name,
             "mode": "skipped",
+            "isolation_level": "static_only",
             "executed": False,
             "verdict": "SKIPPED",
             "reason": "Standalone markdown skill has no runnable package directory.",
@@ -165,8 +169,34 @@ def run_tier3_sandbox_probe(
 
     if mode not in {"auto", "docker", "subprocess"}:
         raise ValueError("mode must be one of: auto, docker, subprocess")
-    use_docker = (mode == "docker") or (mode == "auto" and _docker_available())
-    effective_mode = "docker" if use_docker else "isolated_subprocess"
+    docker_ok = _docker_available()
+    use_docker = (mode == "docker" and docker_ok) or (mode == "auto" and docker_ok)
+
+    if not use_docker:
+        # MCP callers cannot elevate into unsandboxed host execution unless explicitly enabled by host operator
+        if caller_context == "mcp" and os.environ.get("SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC") != "1":
+            allow_host_subprocess = False
+        if not allow_host_subprocess:
+            return {
+                "schema": "tier3-sandbox-eval-v1",
+                "package": pkg_name,
+                "mode": "static_only",
+                "isolation_level": "static_only",
+                "executed": False,
+                "verdict": "STATIC_ONLY_NO_DOCKER",
+                "reason": (
+                    "Docker is unavailable (fail-closed: dynamic host execution blocked). "
+                    "Start Docker for OS container isolation or pass --allow-host-subprocess in CLI for trusted skills."
+                ),
+                "checks": [],
+                "unexpected_mutations": [],
+                "duration_ms": 0.0,
+            }
+        effective_mode = "unsandboxed_host_subprocess"
+        isolation_level = "unsandboxed_host_subprocess"
+    else:
+        effective_mode = "docker"
+        isolation_level = "docker_container"
 
     t_start = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="skillguard_sbx_") as tmp:
@@ -198,6 +228,7 @@ def run_tier3_sandbox_probe(
                 "schema": "tier3-sandbox-eval-v1",
                 "package": pkg_name,
                 "mode": effective_mode,
+                "isolation_level": isolation_level,
                 "executed": False,
                 "verdict": "SKIPPED",
                 "reason": "No Python scripts or bundled tests discovered for automated Tier-3 verification.",
@@ -225,6 +256,7 @@ def run_tier3_sandbox_probe(
             "schema": "tier3-sandbox-eval-v1",
             "package": pkg_name,
             "mode": effective_mode,
+            "isolation_level": isolation_level,
             "executed": True,
             "verdict": verdict,
             "checks_passed": sum(1 for c in checks if c["passed"]),
@@ -232,4 +264,9 @@ def run_tier3_sandbox_probe(
             "checks": checks,
             "unexpected_mutations": mutations,
             "duration_ms": round((time.perf_counter() - t_start) * 1000, 1),
+            **(
+                {"warning": "NOT an OS sandbox; host filesystem and raw network are not isolated."}
+                if isolation_level == "unsandboxed_host_subprocess"
+                else {}
+            ),
         }

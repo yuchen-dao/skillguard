@@ -29,6 +29,7 @@ from .bilingual_dict import (
 from .engine import assess_skill
 from .http_client import DiskHTTPCache
 from .llm_refiner import refine_search_queries
+from .paths import enforce_cache_quota
 from .retriever import select_candidates
 
 DEFAULT_SKILL_HUBS: tuple[str, ...] = (
@@ -61,7 +62,7 @@ _GENERIC_TECH_TERMS = frozenset({
     "performance", "pipeline", "pipelines", "app", "apps", "web", "cloud", "api", "sdk", "cli",
     "code", "script", "scripts", "compute", "workloads", "workload", "image", "images", "video",
     "audio", "text", "model", "models", "database", "db", "query", "search", "build", "run",
-    "check", "test", "dev", "ops", "infra", "config", "setup", "guide", "end-to-end", "end",
+    "check", "test", "tests", "browser", "dev", "ops", "infra", "config", "setup", "guide", "end-to-end", "end",
 })
 _SECONDARY_FRAMEWORK_TERMS = frozenset({
     "react", "python", "typescript", "javascript", "node", "nodejs", "js", "ts", "yaml", "json", "sql", "postgres", "postgresql",
@@ -637,25 +638,50 @@ class OnlineSkillSearcher:
                     repo_cache.parent.mkdir(parents=True, exist_ok=True)
                     if repo_cache.exists():
                         shutil.rmtree(repo_cache, ignore_errors=True)
+                    active_cfg = list(git_cfg)
                     clone_cmd = [
-                        git_bin, *git_cfg, "clone", "--depth", "1", "--filter=blob:none", "--sparse",
+                        git_bin, *active_cfg, "clone", "--depth", "1", "--filter=blob:none", "--sparse",
                         "--branch", branch, f"https://github.com/{owner}/{repo}.git", str(repo_cache),
                     ]
-                    p_clone = subprocess.run(clone_cmd, capture_output=True, env=env, timeout=45)
+                    p_clone = subprocess.run(clone_cmd, capture_output=True, env=env, timeout=25)
+                    if p_clone.returncode != 0 and not active_cfg:
+                        # Retry with OpenSSL backend on Windows if Schannel fails on proxy/corporate CA
+                        openssl_cfg = ["-c", "http.sslBackend=openssl"]
+                        p_clone = subprocess.run(
+                            [
+                                git_bin, *openssl_cfg, "clone", "--depth", "1",
+                                "--filter=blob:none", "--sparse", "--branch", branch,
+                                f"https://github.com/{owner}/{repo}.git", str(repo_cache),
+                            ],
+                            capture_output=True,
+                            env=env,
+                            timeout=25,
+                        )
+                        if p_clone.returncode == 0:
+                            active_cfg = openssl_cfg
                     if p_clone.returncode != 0:
                         shutil.rmtree(repo_cache, ignore_errors=True)
                         return 0
+                else:
+                    active_cfg = list(git_cfg)
 
                 src_dir = (repo_cache / norm_prefix).resolve()
                 if not src_dir.is_relative_to(repo_cache.resolve()):
                     return 0
                 if not (src_dir / "SKILL.md").is_file():
                     p_sparse = subprocess.run(
-                        [git_bin, *git_cfg, "-C", str(repo_cache), "sparse-checkout", "add", norm_prefix],
+                        [git_bin, *active_cfg, "-C", str(repo_cache), "sparse-checkout", "add", norm_prefix],
                         capture_output=True,
                         env=env,
                         timeout=45,
                     )
+                    if p_sparse.returncode != 0 and not active_cfg:
+                        p_sparse = subprocess.run(
+                            [git_bin, "-c", "http.sslBackend=openssl", "-C", str(repo_cache), "sparse-checkout", "add", norm_prefix],
+                            capture_output=True,
+                            env=env,
+                            timeout=45,
+                        )
                     if p_sparse.returncode != 0 or not (src_dir / "SKILL.md").is_file():
                         return 0
 
@@ -731,7 +757,7 @@ class OnlineSkillSearcher:
         downloaded = 0
         if not self._custom_http and len(skill_files) >= 3:
             downloaded = self._download_skill_from_codeload(owner, repo, branch, norm_prefix, dest_root)
-        if downloaded == 0 and not self._custom_http and norm_prefix:
+        if downloaded == 0 and not self._custom_http and norm_prefix and len(skill_files) >= 3:
             downloaded = self._download_skill_from_git_sparse(owner, repo, branch, norm_prefix, dest_root)
 
         if downloaded == 0:
@@ -1512,6 +1538,13 @@ class OnlineSkillSearcher:
                     continue
             pruned_pkgs.append(p)
 
+        def _prune_cache_if_needed() -> None:
+            if not self._custom_http:
+                try:
+                    enforce_cache_quota(self.quarantine_dir.parent)
+                except Exception:
+                    pass
+
         has_clean_survivor = any(
             (p["assessment"]["quality_tier"] in ("A", "B")) and not p["assessment"]["review_reasons"]
             for p in pruned_pkgs
@@ -1542,6 +1575,7 @@ class OnlineSkillSearcher:
                 }
                 if self._last_rate_limit_notice:
                     out_blocked["rate_limit_notice"] = self._last_rate_limit_notice
+                _prune_cache_if_needed()
                 return out_blocked
             out_empty = {
                 "queries_used": queries,
@@ -1554,6 +1588,7 @@ class OnlineSkillSearcher:
             }
             if self._last_rate_limit_notice:
                 out_empty["rate_limit_notice"] = self._last_rate_limit_notice
+            _prune_cache_if_needed()
             return out_empty
 
         cat = {
@@ -1589,4 +1624,5 @@ class OnlineSkillSearcher:
         }
         if self._last_rate_limit_notice:
             res_payload["rate_limit_notice"] = self._last_rate_limit_notice
+        _prune_cache_if_needed()
         return res_payload

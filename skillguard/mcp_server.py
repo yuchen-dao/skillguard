@@ -114,8 +114,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "verify_skill_sandbox",
         "description": (
-            "Run Tier-3 isolated verification checks (syntax compilation, argparse CLI --help probe, bundled unittest suite, "
-            "and filesystem mutation audit) inside a Docker read-only container or scrubbed temp subprocess. Refuses D-tier skills."
+            "Run Tier-3 verification checks (syntax compilation, argparse CLI --help probe, bundled unittest suite, "
+            "and filesystem mutation audit) inside a read-only networkless Docker container when available. "
+            "Fails closed (STATIC_ONLY_NO_DOCKER) when Docker is unavailable unless SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC=1 "
+            "(or CLI --allow-host-subprocess) is explicitly set. Strictly refuses D-tier skills."
         ),
         "inputSchema": {
             "type": "object",
@@ -202,6 +204,8 @@ class SkillGuardMCPServer:
                 mode=str(args.get("mode", "auto")),
                 timeout_sec=int(args.get("timeout_sec", 15)),
                 apply_feedback=bool(args.get("apply_feedback", False)),
+                allow_host_subprocess=False,
+                caller_context="mcp",
             )
         if name == "read_skill_section":
             return self.manager.read_skill_section(
@@ -227,7 +231,7 @@ class SkillGuardMCPServer:
                 result: Any = {
                     "protocolVersion": proto,
                     "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "skillguard_engine", "version": "1.4.0"},
+                    "serverInfo": {"name": "skillguard_engine", "version": "1.4.1"},
                 }
             elif method == "ping":
                 result = {}

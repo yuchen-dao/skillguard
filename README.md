@@ -6,9 +6,9 @@
 
 Coding agents break when you dump hundreds of third-party `SKILL.md` packages into context: bloated manuals burn tokens, irrelevant sibling skills hijack routing, and poisoned skill scripts can exfiltrate secrets.
 
-**SkillGuard v1.4.0 runs 100% locally with zero required API keys**, sitting between **Antigravity, Claude Code, Gemini CLI, OpenAI Codex, DeepSeek Harness, WorkBuddy, or Cursor** and external skill ecosystems—discovering vetted skills on demand (even with zero local skills installed), hard-blocking poisoned bundles before they reach the LLM, and slicing only query-relevant sections into context (paired with on-demand `read_skill_section`).
+**SkillGuard v1.4.1 runs 100% locally with zero required API keys**, sitting between **Antigravity, Claude Code, Gemini CLI, OpenAI Codex, DeepSeek Harness, WorkBuddy, or Cursor** and external skill ecosystems—discovering vetted skills on demand (even with zero local skills installed), hard-blocking poisoned bundles before they reach the LLM, and slicing only query-relevant sections into context (paired with on-demand `read_skill_section`).
 
-### Why SkillGuard (v1.4.0 Empirical Highlights)
+### Why SkillGuard (v1.4.1 Empirical Highlights)
 - **Higher accuracy with half the context**: **83/100** vs. **69/100** naive BM25 full-text (**+14.0 pp**) on a 311-skill mixed benchmark, cutting **46.9% input tokens end-to-end** (and **up to 96%+** on oversized single skills such as 38k-token manuals).
 - **Zero poisoning compromises**: **0 compromises** vs. 9 on naive RAG, with **15/15 (100%)** anti-bloat filtering and strict Grade D/F hard isolation.
 - **Zero-local live cold-start**: **24/24 (100%)** across EN/ZH in-hub queries, out-of-hub live GitHub discovery, and negative abstention (`0` HTTP errors, `7.51s` baseline avg latency, zero allowlist cheating).
@@ -96,7 +96,7 @@ Evaluated with an empty local library (`assessed = 0`) and **zero Track 3 reposi
 | **Track 3 — Live GitHub Out-of-Hub (6)** | **`6/6` (100.0%)** | `11.79s–12.44s` | **53.5%–56.3%** | Live-discovers clean Playwright E2E, Supabase, Cloudflare, Remotion, Stripe (ZH), K8s Helm |
 | **Track 4 — Negative Controls (4)** | **`4/4` (100.0%)** | — | — | Abstains cleanly on sourdough baking, cooking (ZH), Kyoto travel, World Cup rules |
 
-- **Cross-Platform CI Matrix (`v1.4.0`)**: `58/58` offline unit tests passing across Ubuntu & Windows × Python 3.11 & 3.12 (both `PyYAML`-only lightweight fallback mode and full semantic model environments).
+- **Cross-Platform CI Matrix (`v1.4.1`)**: `63/63` offline unit tests passing across Ubuntu & Windows × Python 3.11 & 3.12 (both `PyYAML`-only lightweight fallback mode and full semantic model environments).
 
 ---
 
@@ -120,7 +120,7 @@ SkillGuard is built to complement—not replace—install-time package managers,
 | `read_skill_section` | **On-demand section reader**: expands omitted sections or audited `references/*.md` by canonical `skill_id`, enforced by ID allowlisting, path containment, and Grade D/F hard blocks. |
 | `inspect_skill` | Audits a local directory, standalone `.md`, or GitHub repo/URL; outputs `A/B/C/D` scorecard, L1→L2 discipline tags, security findings, and Tier-3 sandbox test skeleton. |
 | `import_skill_collection` | Batch-vets a local directory or GitHub repo, admitting only clean `>= min_tier` (default `B`) skills into `~/.skillguard/library/`. |
-| `verify_skill_sandbox` | **Tier-3 isolated verification**: runs syntax compile, CLI `--help` probe, and bundled tests in read-only networkless Docker (or scrubbed temp subprocess); strictly refuses `D`-tier skills. |
+| `verify_skill_sandbox` | **Tier-3 isolated verification**: runs syntax compile, CLI `--help` probe, and bundled tests in read-only networkless Docker when available; fails closed (`STATIC_ONLY_NO_DOCKER` / `isolation_level="static_only"`) without Docker unless `SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC=1` (or CLI `--allow-host-subprocess`, unsandboxed) is explicitly set. Strictly refuses `D`-tier skills. |
 | `record_skill_outcome` | Closed-loop feedback: `PASS` promotes quarantined skills to permanent `A`-tier library; `FAIL` demotes and invalidates hot cache. |
 | `library_status` | Reports local `A/B/C/D` distribution, L2 sub-domain coverage, active encoder backend (E5 / BGE / BM25), and GitHub integration readiness. |
 
@@ -139,6 +139,8 @@ skillguard resolve "single-cell RNA-seq clustering with scanpy" --online --min-t
 ### Optional Environment Variables
 - `SKILLGUARD_HOME`: Custom local library, quarantine, and cache directory (default `~/.skillguard`)
 - `SKILLGUARD_EXTRA_DIRS`: Read-only extra skill directories (`;` separated on Windows, `:` on Linux/macOS)
+- `SKILLGUARD_MAX_CACHE_MB`: Cache disk quota across `http_cache` / `git_cache` in MB (default `50`, auto-pruned LRU to 80% watermark)
+- `SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC`: Set to `1` only in trusted environments if explicitly allowing unsandboxed host `subprocess` fallback when Docker is unavailable
 - `GITHUB_TOKEN` / `GH_TOKEN` / `SKILLGUARD_GITHUB_TOKEN`: Higher GitHub Search/REST rate limits
 - `SKILLGUARD_LLM_API_KEY` (or `OPENAI_API_KEY`) + `SKILLGUARD_LLM_BASE_URL` + `SKILLGUARD_LLM_MODEL`: Optional LLM query expansion
 

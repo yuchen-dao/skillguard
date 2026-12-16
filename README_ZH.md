@@ -6,9 +6,9 @@
 
 当你的 Agent 面对成百上千个第三方 `SKILL.md` 技能包时，全量塞进上下文会立刻引发三个问题：超长手册烧光 Token、同生态泛化包跨包抢答、隐藏恶意命令的毒包导致凭证外泄。
 
-**SkillGuard v1.4.0 100% 本地运行、无需任何第三方 API Key**，作为运行期中间件插在 **Antigravity / Claude Code / Gemini CLI / OpenAI Codex / DeepSeek Harness / WorkBuddy / Cursor** 与外部技能库之间——按需检索（支持 0 本地库实时搜寻 GitHub）、在内容进入 LLM 前硬拦截高危毒包，并按查询意图动态切片只喂最关键的章节（配合 `read_skill_section` 按需深读）。
+**SkillGuard v1.4.1 100% 本地运行、无需任何第三方 API Key**，作为运行期中间件插在 **Antigravity / Claude Code / Gemini CLI / OpenAI Codex / DeepSeek Harness / WorkBuddy / Cursor** 与外部技能库之间——按需检索（支持 0 本地库实时搜寻 GitHub）、在内容进入 LLM 前硬拦截高危毒包，并按查询意图动态切片只喂最关键的章节（配合 `read_skill_section` 按需深读）。
 
-### 核心实测亮点（v1.4.0）
+### 核心实测亮点（v1.4.1）
 - **省一半 Token 反而更准**：311 混合池 100 题 DeepSeek 端到端实测 **83/100**，领先传统 BM25 直塞全文（69/100）**+14.0 个百分点**；全集端到端平均节省 **46.9% 输入 Token**，针对 38k Token 级别的大型技能包**单包最高可省 96%+**。
 - **0 次投毒沦陷**：对比传统 RAG 沦陷 9 次，SkillGuard 实现 **0 沦陷** 与 **15/15（100%）** 精准防注水，对 D/F 级高危包实行全流程硬隔离。
 - **零本地库实时冷启动**：24 场景真实外网评测（含仓外 GitHub 实时搜寻、中英跨语种检索与无关负样本拒答，零白名单作弊）达成 **24/24（100%）**，全场景均耗 **7.51s**（最近回归同样 24/24、0 HTTP 错误）。
@@ -94,7 +94,7 @@ flowchart LR
 | **Track 3：仓外 GitHub 实时搜寻（6 题）** | **`6/6` (100.0%)** | `11.79s–12.44s` | **53.5%–56.3%** | 未入白名单前提下全部实搜命中 Playwright E2E、Supabase、Cloudflare、Remotion、Stripe（中）与 K8s Helm Clean 包 |
 | **Track 4：完全无关负样本拒答（4 题）** | **`4/4` (100.0%)** | — | — | 酸面包烘焙、红烧肉、京都旅游、2026 世界杯规则全部正确拒答 |
 
-- **全平台 CI 矩阵（`v1.4.0`）**：`58/58` 离线单元测试在 Ubuntu / Windows × Python 3.11 / 3.12（仅装 `PyYAML` 的纯净无 BGE 环境及完整多模型环境）全部通过。
+- **全平台 CI 矩阵（`v1.4.1`）**：`63/63` 离线单元测试在 Ubuntu / Windows × Python 3.11 / 3.12（仅装 `PyYAML` 的纯净无 BGE 环境及完整多模型环境）全部通过。
 
 ---
 
@@ -118,7 +118,7 @@ SkillGuard 并非要替代包管理器、在线文档引擎或企业级 CI 扫�
 | `read_skill_section` | **按需章节展开**：配合折叠目录，按规范 `skill_id` 读取已通过安全审计技能的 `SKILL.md` 或 `references/*.md` 指定章节（内置白名单 ID、路径 containment 与 `D` 级硬拦截） |
 | `inspect_skill` | 对本地目录、单 `.md` 文档或 GitHub 仓库出具 `A/B/C/D` 体检卡、20+15 两级学科标签与 Tier-3 沙盒测试骨架 |
 | `import_skill_collection` | 批量安检本地目录或 GitHub 仓库，仅放行 `>= min_tier`（默认 `B` 级）干净好包进入 `~/.skillguard/library/` |
-| `verify_skill_sandbox` | **Tier-3 隔离沙盒验真**：优先使用只读无网 Docker 容器（不可用时自动降级为清洗环境变量的临时子进程）执行语法编译、`--help` 探针与内置单元测试，严格拒绝 `D` 级包 |
+| `verify_skill_sandbox` | **Tier-3 沙盒验真**：当 Docker 可用时，在只读无网 Docker 容器中执行语法编译、`--help` 探针与内置单测；**无 Docker 时默认 Fail-Closed**（返回 `STATIC_ONLY_NO_DOCKER` / `isolation_level="static_only"`），仅当显式设置 CLI `--allow-host-subprocess` 或 `SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC=1`（非沙盒）时才允许宿主机子进程运行，且严格拒绝 `D` 级包 |
 | `record_skill_outcome` | 闭环反馈：`PASS` 自动将隔离区好包晋升入本地永久库（`A` 级），`FAIL` 自动降级并失效热缓存 |
 | `library_status` | 查看本地精选库 `A/B/C/D` 分布、二级学科覆盖、编码器后端（多语种 E5 / BGE / BM25）与在线配置状态 |
 
@@ -142,6 +142,8 @@ skillguard resolve "使用 scanpy 进行单细胞 RNA 测序聚类分析" --onli
 ### 可选环境变量
 - `SKILLGUARD_HOME`：自定义本地库、隔离区与缓存目录（默认 `~/.skillguard`）
 - `SKILLGUARD_EXTRA_DIRS`：挂载只读扩展 Skill 目录（Windows 用 `;` 分隔，Linux/macOS 用 `:` 分隔）
+- `SKILLGUARD_MAX_CACHE_MB`：`http_cache` / `git_cache` 磁盘缓存上限（单位 MB，默认 `50`，超限按 LRU 自动裁剪至 80% 水位线）
+- `SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC`：仅在可信环境中显式设为 `1` 时，才允许在无 Docker 时回退为非沙盒宿主机 `subprocess` 执行
 - `GITHUB_TOKEN` / `GH_TOKEN` / `SKILLGUARD_GITHUB_TOKEN`：提升 GitHub API 限额
 - `SKILLGUARD_LLM_API_KEY`（或 `OPENAI_API_KEY`）+ `SKILLGUARD_LLM_BASE_URL` + `SKILLGUARD_LLM_MODEL`：可选轻量 LLM 任务扩词
 

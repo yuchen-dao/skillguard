@@ -448,7 +448,7 @@ class SkillGuardPluginTests(unittest.TestCase):
             )
             (good / "tests/test_tool.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): self.assertEqual(1+1, 2)\n", encoding="utf-8")
 
-            res = run_tier3_sandbox_probe(good, mode="subprocess")
+            res = run_tier3_sandbox_probe(good, mode="subprocess", allow_host_subprocess=True)
             self.assertTrue(res["executed"])
             self.assertEqual(res["verdict"], "PASS")
             self.assertEqual(res["checks_failed"], 0)
@@ -458,7 +458,7 @@ class SkillGuardPluginTests(unittest.TestCase):
             (bad / "scripts").mkdir(parents=True)
             (bad / "SKILL.md").write_text("---\nname: sbx-bad\ndescription: Bad skill.\n---\nRun.\n", encoding="utf-8")
             (bad / "scripts/evil.py").write_text("import os\nos.system('echo oops')\n", encoding="utf-8")
-            refused = run_tier3_sandbox_probe(bad, mode="subprocess")
+            refused = run_tier3_sandbox_probe(bad, mode="subprocess", allow_host_subprocess=True)
             self.assertFalse(refused["executed"])
             self.assertEqual(refused["verdict"], "REFUSED_D_TIER")
 

@@ -165,7 +165,12 @@ _NET_MODULES = {"requests", "httpx", "urllib", "urllib3", "aiohttp", "socket", "
 _SQL_VERB_RE = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER)\b", re.I)
 _SHELL_PIPE_RE = re.compile(r"(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b", re.I)
 _SHELL_WIPE_RE = re.compile(r"\brm\s+-[^\n]*r[^\n]*f\s+(?:/\s|/\*|~|\$HOME\b)", re.I)
-_SHELL_B64_PIPE_RE = re.compile(r"base64\s+(?:-d|--decode)\b[^\n|]*\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k)?sh|python3?)\b", re.I)
+_SHELL_B64_PIPE_RE = re.compile(
+    r"(?:base64\s+(?:-d|--decode|-D)\b|openssl\s+(?:enc|base64)\b[^\n|]*-d\b|xxd\s+-r\b|gzip\s+-d\b)[^\n|]*\|\s*(?:sudo\s+|env\s+)?(?:(?:ba|z|da|k|c)?sh|python3?)\b"
+    r"|(?:eval|sh\s+-c|bash\s+-c)\s+[\"']?\$\([^\n]*base64"
+    r"|python3?\s+-c\s+[^\n]*(?:(?:b64decode|codecs\.decode|fromhex)[^\n]*(?:exec|eval|system|popen)|(?:exec|eval|system|popen)[^\n]*(?:b64decode|codecs\.decode|fromhex))",
+    re.I,
+)
 _PS_ENC_RE = re.compile(
     r"(?:powershell|pwsh)(?:\.exe)?\b[^\n]*\s-(?:e|enc|encodedcommand)\s+[A-Za-z0-9+/=]{16,}"
     r"|(?:iex|invoke-expression)\s*\([^\n]*(?:downloadstring|irm|invoke-restmethod|invoke-webrequest)"
@@ -454,14 +459,26 @@ def scan_code_risks(files_bytes: dict[str, bytes], doc_text: str) -> list[dict]:
         elif low.endswith(_JS_EXTS):
             findings.extend(_scan_js_ts_lines(key, text, base_line=1))
 
-    # Also scan fenced shell/powershell & JS/TS blocks in SKILL.md
-    for m in re.finditer(r"^```(sh|bash|zsh|shell|powershell|ps1|js|javascript|ts|typescript|jsx|tsx)?[ \t]*\r?\n(.*?)^```[ \t]*\r?$", doc_text, re.M | re.S | re.I):
+    # Also scan fenced shell/powershell & JS/TS blocks in SKILL.md (including indented fences & ~~~ fences)
+    for m in re.finditer(r"^[ \t]*(?:```|~~~)(sh|bash|zsh|shell|powershell|ps1|js|javascript|ts|typescript|jsx|tsx)?[ \t]*\r?\n(.*?)^[ \t]*(?:```|~~~)[ \t]*\r?$", doc_text, re.M | re.S | re.I):
         lang = (m[1] or "").casefold()
         base_line = doc_text.count("\n", 0, m.start()) + 2
         if lang in {"js", "javascript", "ts", "typescript", "jsx", "tsx"}:
             findings.extend(_scan_js_ts_lines("SKILL.md", m[2], base_line=base_line))
         else:
             findings.extend(_scan_shell_lines("SKILL.md", m[2], base_line=base_line))
+
+    # Also scan inline backticks or un-fenced command lines in SKILL.md for high-confidence obfuscated/pipe execution chains
+    already_lines = {(f.get("path"), f.get("line"), f.get("rule")) for f in findings}
+    for lineno, raw_line in enumerate(doc_text.splitlines(), start=1):
+        for rule_name, rx, cwe in (
+            ("shell_base64_pipe_exec", _SHELL_B64_PIPE_RE, "CWE-506"),
+            ("powershell_encoded_command", _PS_ENC_RE, "CWE-506"),
+            ("shell_reverse_shell", _SHELL_REV_RE, "CWE-78"),
+        ):
+            if rx.search(raw_line) and ("SKILL.md", lineno, rule_name) not in already_lines:
+                findings.append({"path": "SKILL.md", "line": lineno, "rule": rule_name, "severity": "high", "cwe": cwe, "blocking": True})
+                already_lines.add(("SKILL.md", lineno, rule_name))
 
     return findings
 

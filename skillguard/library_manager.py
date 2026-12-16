@@ -435,6 +435,8 @@ class SkillLibraryManager:
         mode: str = "auto",
         timeout_sec: int = 15,
         apply_feedback: bool = False,
+        allow_host_subprocess: bool = False,
+        caller_context: str = "cli",
     ) -> dict:
         """Run Tier-3 isolated sandbox checks on a local path or named skill in library/quarantine."""
         p = Path(target)
@@ -451,7 +453,13 @@ class SkillLibraryManager:
         else:
             skill_key = p.name
 
-        probe = run_tier3_sandbox_probe(p, mode=mode, timeout_sec=timeout_sec)
+        probe = run_tier3_sandbox_probe(
+            p,
+            mode=mode,
+            timeout_sec=timeout_sec,
+            allow_host_subprocess=allow_host_subprocess,
+            caller_context=caller_context,
+        )
         if apply_feedback and probe.get("verdict") in {"PASS", "FAIL"}:
             verdict = probe["verdict"]
             delta = 4.0 if verdict == "PASS" else -1.5

@@ -149,6 +149,7 @@ def select_candidates(
     _LIGHT_QUERY_VERBS = frozenset({
         "use", "using", "generate", "produce", "edit", "create", "make", "build", "conduct",
         "perform", "employ", "proceed", "progress", "format", "file", "files",
+        "write", "test", "tests", "testing", "add", "fix", "help", "run", "how", "with", "for", "read", "check",
     })
     raw_query = " ".join([task, *keywords])
     raw_literal_tokens = _tokenize(raw_query)
@@ -298,9 +299,13 @@ def select_candidates(
         and len(t) >= 2
     ]
     has_zh_chars = bool(re.search(r"[\u3400-\u9fff]", raw_query))
+    salient_en_terms = {
+        t for t in ascii_q_tokens
+        if t not in _GENERIC_META_TOKENS and any(ch.isalpha() for ch in t) and len(t) >= 3
+    }
     enforce_abstention_gate = bool(
         (enable_neural_bge and dense_scores and (len(content_en_tokens) >= 4 or len(content_zh_pairs) >= 3))
-        or (n_docs <= 15 and (primary_anchors or len(content_zh_pairs) >= 3 or has_zh_chars))
+        or (n_docs <= 15 and (primary_anchors or len(content_zh_pairs) >= 3 or has_zh_chars or bool(salient_en_terms)))
     )
     anchor_list = [str(a).casefold() for a in (primary_anchors or ()) if str(a).strip()]
     lead_anchor = anchor_list[0] if anchor_list else ""
@@ -406,6 +411,15 @@ def select_candidates(
                     continue
                 if dense_scores and n_docs <= 15 and len(content_en_tokens) >= 5 and len(spec_en_hits) <= 2 and d_cos < 0.65:
                     continue
+                if not dense_scores:
+                    sal_hits = salient_en_terms & lit_set
+                    if salient_en_terms and not sal_hits:
+                        continue
+                    if n_docs >= 20 and bm25_scores[i] < 1.65:
+                        continue
+                    if n_docs < 20 and len(salient_en_terms) >= 3:
+                        if len(sal_hits) < 2 and not (lead_anchor_valid and _matches_lead_anchor(lit_set)):
+                            continue
 
         b_rank = bm25_ranks.get(i)
         d_rank = dense_ranks.get(i)
