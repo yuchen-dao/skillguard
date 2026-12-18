@@ -11,6 +11,8 @@ import re
 import tempfile
 from typing import Any, Literal
 
+from . import __version__
+
 try:  # Python 3.11+
     import tomllib
 except ImportError:  # pragma: no cover - Python 3.10 fallback
@@ -32,13 +34,32 @@ _RULES_BODY = """## SkillGuard Tool Usage Policy
 
 _MD_MANAGED_BLOCK = f"{_MD_BEGIN}\n{_RULES_BODY}\n{_MD_END}"
 
-_TOML_MANAGED_BLOCK = (
-    f"{_TOML_BEGIN}\n"
-    "[mcp_servers.skillguard]\n"
-    'command = "uvx"\n'
-    'args = ["skillguard-mcp"]\n'
-    f"{_TOML_END}"
-)
+_PEP440_VER_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+|\.(?:post|dev)[0-9]+)?$")
+
+
+def build_uvx_command(*, pinned: bool = True, pin_version: str | None = None) -> tuple[str, list[str]]:
+    """Build uvx MCP server launch spec (version-pinned by default for supply-chain safety)."""
+    if not pinned:
+        return "uvx", ["skillguard-mcp"]
+    ver = (pin_version if pin_version is not None else __version__).strip()
+    if not ver or not _PEP440_VER_RE.fullmatch(ver):
+        raise ValueError(f"Invalid --pin-version '{ver}': expected a PEP 440 numeric release version (e.g. 1.4.3).")
+    return "uvx", ["--from", f"skillguard-mcp=={ver}", "skillguard-mcp"]
+
+
+def _build_toml_managed_block(*, pinned: bool = True, pin_version: str | None = None) -> str:
+    cmd, args = build_uvx_command(pinned=pinned, pin_version=pin_version)
+    args_toml = ", ".join(f'"{a}"' for a in args)
+    return (
+        f"{_TOML_BEGIN}\n"
+        "[mcp_servers.skillguard]\n"
+        f'command = "{cmd}"\n'
+        f"args = [{args_toml}]\n"
+        f"{_TOML_END}"
+    )
+
+
+_TOML_MANAGED_BLOCK = _build_toml_managed_block(pinned=True)
 
 
 @dataclass
@@ -72,7 +93,7 @@ def _read_existing(path: Path) -> tuple[bool, str | None, str | None]:
         return True, None, f"Failed to read {path}: {exc}"
 
 
-def _plan_json_mcp(path: Path, *, uninstall: bool) -> FileOp:
+def _plan_json_mcp(path: Path, *, uninstall: bool, pinned: bool = True, pin_version: str | None = None) -> FileOp:
     exists, orig, err = _read_existing(path)
     if err:
         return FileOp(path, "json_merge", "error", orig, orig, err)
@@ -104,7 +125,8 @@ def _plan_json_mcp(path: Path, *, uninstall: bool) -> FileOp:
     servers = new_data.get("mcpServers")
     new_servers = dict(servers) if isinstance(servers, dict) else {}
     existing_sg = new_servers.get("skillguard")
-    entry: dict[str, Any] = {"command": "uvx", "args": ["skillguard-mcp"]}
+    uvx_cmd, uvx_args = build_uvx_command(pinned=pinned, pin_version=pin_version)
+    entry: dict[str, Any] = {"command": uvx_cmd, "args": uvx_args}
     if isinstance(existing_sg, dict) and isinstance(existing_sg.get("env"), dict):
         entry["env"] = dict(existing_sg["env"])
     new_servers["skillguard"] = entry
@@ -241,7 +263,7 @@ def _validate_toml(text: str) -> str | None:
         return str(exc)
 
 
-def _plan_toml_block(path: Path, *, uninstall: bool) -> FileOp:
+def _plan_toml_block(path: Path, *, uninstall: bool, pinned: bool = True, pin_version: str | None = None) -> FileOp:
     exists, orig, err = _read_existing(path)
     if err:
         return FileOp(path, "toml_block", "error", orig, orig, err)
@@ -252,6 +274,7 @@ def _plan_toml_block(path: Path, *, uninstall: bool) -> FileOp:
             return FileOp(path, "toml_block", "error", orig, orig, f"Malformed TOML ({toml_err}); aborted without modifying file.")
 
     pattern = re.compile(re.escape(_TOML_BEGIN) + r".*?" + re.escape(_TOML_END), re.S)
+    toml_block = _TOML_MANAGED_BLOCK if (pinned and pin_version is None) else _build_toml_managed_block(pinned=pinned, pin_version=pin_version)
 
     if uninstall:
         if not exists or orig is None or not pattern.search(orig):
@@ -262,10 +285,10 @@ def _plan_toml_block(path: Path, *, uninstall: bool) -> FileOp:
         return FileOp(path, "toml_block", "update", orig, new_text, "Removed managed SkillGuard TOML block.")
 
     if not exists or orig is None:
-        return FileOp(path, "toml_block", "create", None, _TOML_MANAGED_BLOCK + "\n", "Created Codex TOML config with [mcp_servers.skillguard].")
+        return FileOp(path, "toml_block", "create", None, toml_block + "\n", "Created Codex TOML config with [mcp_servers.skillguard].")
 
     if pattern.search(orig):
-        new_text = pattern.sub(_TOML_MANAGED_BLOCK, orig, count=1)
+        new_text = pattern.sub(toml_block, orig, count=1)
         if not new_text.endswith("\n"):
             new_text += "\n"
         if new_text == orig:
@@ -295,7 +318,7 @@ def _plan_toml_block(path: Path, *, uninstall: bool) -> FileOp:
         )
 
     base = orig.rstrip()
-    new_text = (f"{base}\n\n{_TOML_MANAGED_BLOCK}\n") if base else (_TOML_MANAGED_BLOCK + "\n")
+    new_text = (f"{base}\n\n{toml_block}\n") if base else (toml_block + "\n")
     return FileOp(path, "toml_block", "update", orig, new_text, "Appended managed [mcp_servers.skillguard] TOML block.")
 
 
@@ -344,8 +367,14 @@ def plan_init(
     with_hook: bool = False,
     uninstall: bool = False,
     force: bool = False,
+    pinned: bool = True,
+    pin_version: str | None = None,
 ) -> list[FileOp]:
     """Plan all non-destructive file operations without touching the filesystem."""
+    if not pinned and pin_version is not None:
+        raise ValueError("--unpinned and --pin-version cannot be used together.")
+    if not uninstall:
+        build_uvx_command(pinned=pinned, pin_version=pin_version)
     client_list = resolve_clients(clients) if isinstance(clients, str) else list(clients)
     sc = scope.strip().casefold()
     if sc not in {"project", "user"}:
@@ -362,7 +391,7 @@ def plan_init(
                 (proj / ".mcp.json") if sc == "project" else (home / ".claude.json")
             )
             rule_p = (proj / "CLAUDE.md") if sc == "project" else (home / ".claude" / "CLAUDE.md")
-            ops.append(_plan_json_mcp(mcp_p, uninstall=uninstall))
+            ops.append(_plan_json_mcp(mcp_p, uninstall=uninstall, pinned=pinned, pin_version=pin_version))
             ops.append(_plan_md_block(rule_p, uninstall=uninstall))
             if with_hook or uninstall:
                 hook_p = (proj / ".claude" / "settings.json") if sc == "project" else (home / ".claude" / "settings.json")
@@ -374,14 +403,14 @@ def plan_init(
                 (proj / ".cursor" / "mcp.json") if sc == "project" else (home / ".cursor" / "mcp.json")
             )
             rule_p = proj / ".cursor" / "rules" / "skillguard.mdc"
-            ops.append(_plan_json_mcp(mcp_p, uninstall=uninstall))
+            ops.append(_plan_json_mcp(mcp_p, uninstall=uninstall, pinned=pinned, pin_version=pin_version))
             ops.append(_plan_standalone_rule(rule_p, cursor_mdc=True, uninstall=uninstall, force=force))
 
         elif client == "antigravity":
             mcp_p = cfg_override if (cfg_override and len(client_list) == 1) else (
                 home / ".gemini" / "antigravity" / "mcp_config.json"
             )
-            ops.append(_plan_json_mcp(mcp_p, uninstall=uninstall))
+            ops.append(_plan_json_mcp(mcp_p, uninstall=uninstall, pinned=pinned, pin_version=pin_version))
             if sc == "project":
                 ops.append(_plan_standalone_rule(proj / ".agent" / "rules" / "skillguard.md", cursor_mdc=False, uninstall=uninstall, force=force))
             else:
@@ -392,7 +421,7 @@ def plan_init(
                 (proj / ".codex" / "config.toml") if sc == "project" else (home / ".codex" / "config.toml")
             )
             rule_p = (proj / "AGENTS.md") if sc == "project" else (home / ".codex" / "AGENTS.md")
-            ops.append(_plan_toml_block(mcp_p, uninstall=uninstall))
+            ops.append(_plan_toml_block(mcp_p, uninstall=uninstall, pinned=pinned, pin_version=pin_version))
             ops.append(_plan_md_block(rule_p, uninstall=uninstall))
 
         elif client == "gemini":
@@ -400,7 +429,7 @@ def plan_init(
                 (proj / ".gemini" / "settings.json") if sc == "project" else (home / ".gemini" / "settings.json")
             )
             rule_p = (proj / "GEMINI.md") if sc == "project" else (home / ".gemini" / "GEMINI.md")
-            ops.append(_plan_json_mcp(mcp_p, uninstall=uninstall))
+            ops.append(_plan_json_mcp(mcp_p, uninstall=uninstall, pinned=pinned, pin_version=pin_version))
             ops.append(_plan_md_block(rule_p, uninstall=uninstall))
 
     return ops

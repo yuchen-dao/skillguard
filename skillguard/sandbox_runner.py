@@ -75,6 +75,66 @@ def _docker_available() -> bool:
         return False
 
 
+_DOCKER_HARDENING_FLAGS = (
+    "network=none",
+    "read-only",
+    "cap-drop=ALL",
+    "no-new-privileges",
+    "user=65534:65534",
+    "pids-limit=64",
+    "memory=256m",
+    "cpus=1",
+)
+
+
+def build_docker_run_cmd(
+    *,
+    image: str = "python:3.12-slim",
+    skill_dir: Path,
+    script_relpath: str = "",
+    cmd_args: list[str] | tuple[str, ...] | None = None,
+    docker_bin: str = "docker",
+    memory_limit: str = "256m",
+    cpus: str = "1",
+    pids_limit: int = 64,
+) -> list[str]:
+    """Assemble hardened Docker run command matching Security Model & Boundaries."""
+    cmd = [
+        docker_bin,
+        "run",
+        "--rm",
+        "--network=none",
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges:true",
+        "--user",
+        "65534:65534",
+        f"--pids-limit={pids_limit}",
+        f"--memory={memory_limit}",
+        f"--memory-swap={memory_limit}",
+        f"--cpus={cpus}",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,size=64m",
+        "-e",
+        "HOME=/tmp",
+        "-e",
+        "TMPDIR=/tmp",
+        "-e",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "-v",
+        f"{Path(skill_dir).resolve()}:/skill:ro",
+        "-w",
+        "/skill",
+        image,
+    ]
+    if cmd_args is not None:
+        cmd.extend(["python3", "-B", *cmd_args])
+    else:
+        rel = script_relpath.lstrip("/")
+        cmd.extend(["python3", "-B", f"/skill/{rel}"])
+    return cmd
+
+
 def _run_probe_subprocess(tmp_skill: Path, checks_plan: list[tuple[str, list[str]]], timeout_sec: int, *, use_docker: bool) -> list[dict]:
     env = _scrubbed_env()
     results: list[dict] = []
@@ -83,16 +143,12 @@ def _run_probe_subprocess(tmp_skill: Path, checks_plan: list[tuple[str, list[str
     for check_name, cmd_args in checks_plan:
         t0 = time.perf_counter()
         if use_docker and docker_bin:
-            exec_cmd = [
-                docker_bin, "run", "--rm", "--network=none", "--read-only",
-                "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
-                "--memory=256m", "--cpus=0.5",
-                "-e", "PYTHONDONTWRITEBYTECODE=1",
-                "-v", f"{tmp_skill}:/skill:ro",
-                "-w", "/skill",
-                "python:3.12-slim",
-                "python", "-B", *cmd_args,
-            ]
+            exec_cmd = build_docker_run_cmd(
+                image="python:3.12-slim",
+                skill_dir=tmp_skill,
+                cmd_args=cmd_args,
+                docker_bin=docker_bin,
+            )
         else:
             exec_cmd = [sys.executable, "-B", *cmd_args]
 
@@ -235,6 +291,11 @@ def run_tier3_sandbox_probe(
                 "checks": [],
                 "unexpected_mutations": [],
                 "duration_ms": round((time.perf_counter() - t_start) * 1000, 1),
+                **(
+                    {"hardening_flags": list(_DOCKER_HARDENING_FLAGS)}
+                    if isolation_level == "docker_container"
+                    else {}
+                ),
             }
 
         checks = _run_probe_subprocess(tmp_skill, checks_plan, max(3, int(timeout_sec)), use_docker=use_docker)
@@ -267,6 +328,10 @@ def run_tier3_sandbox_probe(
             **(
                 {"warning": "NOT an OS sandbox; host filesystem and raw network are not isolated."}
                 if isolation_level == "unsandboxed_host_subprocess"
-                else {}
+                else (
+                    {"hardening_flags": list(_DOCKER_HARDENING_FLAGS)}
+                    if isolation_level == "docker_container"
+                    else {}
+                )
             ),
         }

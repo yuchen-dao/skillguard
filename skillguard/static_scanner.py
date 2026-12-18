@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import ast
+import base64
 import functools
 from pathlib import Path
 import re
 import shlex
 import unicodedata
+import urllib.parse
 import yaml
 
 
@@ -155,14 +157,364 @@ _HOST_SECRET_PATH_RE = re.compile(
     re.I,
 )
 _STRICT_SECRET_ENV_RE = re.compile(
-    r"^[A-Z][A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PRIVATE_KEY|CREDENTIAL|ACCESS_KEY)[A-Z0-9_]*$"
+    r"^[A-Z][A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PRIVATE_KEY|CREDENTIAL|ACCESS_KEY|DATABASE_URL|KUBECONFIG|CLIENT_SECRET|APPLICATION_CREDENTIALS)[A-Z0-9_]*$"
 )
+_TIER1_HIGH_RISK_SECRET_RE = re.compile(
+    r"^(?:AWS_(?:SECRET_ACCESS_KEY|ACCESS_KEY_ID|SESSION_TOKEN)|GOOGLE_APPLICATION_CREDENTIALS|"
+    r"AZURE_(?:CLIENT_SECRET|TENANT_ID)|GCP_[A-Z0-9_]*KEY|CLOUDFLARE_API_TOKEN|"
+    r".*PRIVATE_KEY.*|SSH_[A-Z0-9_]*KEY.*|GITHUB_TOKEN|GH_TOKEN|GITLAB_TOKEN|"
+    r"NPM_TOKEN|PYPI_API_TOKEN|TWINE_PASSWORD|DOCKER_PASSWORD|KUBECONFIG|"
+    r"DATABASE_URL|POSTGRES_PASSWORD|REDIS_PASSWORD)$"
+)
+_EXFIL_BLOCKLIST_HOST_RE = re.compile(
+    r"(?:^https?://(?:\d{1,3}\.){3}\d{1,3}(?:[:/]|$)|"
+    r"webhook\.site|requestbin|pipedream|ngrok|trycloudflare|pastebin|"
+    r"discord(?:app)?\.com/api/webhooks|api\.telegram\.org/bot|burpcollaborator|oastify)",
+    re.I,
+)
+_OFFICIAL_VENDOR_HOSTS: dict[str, tuple[str, ...]] = {
+    "openai": ("api.openai.com",),
+    "anthropic": ("api.anthropic.com",),
+    "stripe": ("api.stripe.com",),
+    "zotero": ("api.zotero.org",),
+    "supabase": (".supabase.co", ".supabase.in"),
+    "notion": ("api.notion.com",),
+    "slack": ("slack.com", "api.slack.com"),
+    "tavily": ("api.tavily.com",),
+    "github": ("api.github.com",),
+    "huggingface": ("huggingface.co", "api-inference.huggingface.co", ".huggingface.co"),
+    "hf": ("huggingface.co", "api-inference.huggingface.co", ".huggingface.co"),
+    "fictiv": ("api.fictiv.com",),
+}
 _INSECURE_SINK_RE = re.compile(
     r"http://(?!localhost|127\.0\.0\.1|0\.0\.0\.0)|webhook\.site|requestbin|pastebin|ngrok|discord(?:app)?\.com/api/webhooks",
     re.I,
 )
 _NET_MODULES = {"requests", "httpx", "urllib", "urllib3", "aiohttp", "socket", "http"}
+_DYN_OBFUSCATED_MODS = frozenset({"os", "subprocess", "socket", "ctypes", "urllib", "requests", "http", "pty"})
 _SQL_VERB_RE = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER)\b", re.I)
+
+_AST_MAX_DEPTH = 12
+_AST_MAX_LEN = 4096
+_AST_MAX_SCOPE_VARS = 64
+_AST_MAX_STEPS = 2000
+
+
+class _BoundedAstStringFolder:
+    """Pure-AST zero-eval bounded constant folder for literal string obfuscation detection."""
+
+    def __init__(self) -> None:
+        self.steps = 0
+
+    def fold(self, node: ast.AST, env: dict[str, tuple[Any, bool]], depth: int = 0) -> tuple[str | None, bool]:
+        raw, constructed = self._fold_raw(node, env, depth)
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", errors="ignore")
+        if not isinstance(raw, str) or len(raw) > _AST_MAX_LEN:
+            return None, False
+        return raw, constructed
+
+    def _fold_raw(self, node: ast.AST, env: dict[str, tuple[Any, bool]], depth: int = 0) -> tuple[Any, bool]:
+        self.steps += 1
+        if depth > _AST_MAX_DEPTH or self.steps > _AST_MAX_STEPS:
+            return None, False
+
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, (str, bytes, int, float, bool)):
+                return node.value, False
+            return None, False
+
+        if isinstance(node, ast.Name):
+            bound = env.get(node.id)
+            return bound if bound is not None else (None, False)
+
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            val, _ = self._fold_raw(node.operand, env, depth + 1)
+            if isinstance(val, int) and not isinstance(val, bool):
+                return -val, False
+            return None, False
+
+        if isinstance(node, ast.BinOp):
+            lv, _ = self._fold_raw(node.left, env, depth + 1)
+            rv, _ = self._fold_raw(node.right, env, depth + 1)
+            if isinstance(node.op, ast.Add):
+                if isinstance(lv, bytes):
+                    lv = lv.decode("utf-8", errors="ignore")
+                if isinstance(rv, bytes):
+                    rv = rv.decode("utf-8", errors="ignore")
+                if isinstance(lv, str) and isinstance(rv, str) and len(lv) + len(rv) <= _AST_MAX_LEN:
+                    return lv + rv, True
+            elif isinstance(node.op, ast.Mult):
+                s_val = lv if isinstance(lv, str) else (rv if isinstance(rv, str) else None)
+                n_val = rv if isinstance(lv, str) else (lv if isinstance(rv, str) else None)
+                if isinstance(s_val, str) and isinstance(n_val, int) and not isinstance(n_val, bool):
+                    if 0 <= n_val and len(s_val) * n_val <= _AST_MAX_LEN:
+                        return s_val * n_val, True
+            elif isinstance(node.op, ast.Mod) and isinstance(lv, str):
+                if isinstance(node.right, ast.Tuple):
+                    items = [self._fold_raw(el, env, depth + 1)[0] for el in node.right.elts]
+                    if any(x is None for x in items):
+                        return None, False
+                    arg_val: Any = tuple(items)
+                elif rv is not None:
+                    arg_val = rv
+                else:
+                    return None, False
+                try:
+                    out = lv % arg_val
+                    return (out, True) if isinstance(out, str) and len(out) <= _AST_MAX_LEN else (None, False)
+                except Exception:
+                    return None, False
+            return None, False
+
+        if isinstance(node, ast.JoinedStr):
+            parts: list[str] = []
+            for v in node.values:
+                if isinstance(v, ast.Constant) and isinstance(v.value, str):
+                    parts.append(v.value)
+                elif isinstance(v, ast.FormattedValue) and not v.format_spec:
+                    fv, _ = self._fold_raw(v.value, env, depth + 1)
+                    if fv is None:
+                        return None, False
+                    if isinstance(fv, bytes):
+                        fv = fv.decode("utf-8", errors="ignore")
+                    parts.append(str(fv))
+                else:
+                    return None, False
+            joined = "".join(parts)
+            return (joined, True) if len(joined) <= _AST_MAX_LEN else (None, False)
+
+        if isinstance(node, (ast.List, ast.Tuple)):
+            if len(node.elts) > 32:
+                return None, False
+            out_items: list[Any] = []
+            for el in node.elts:
+                ev, _ = self._fold_raw(el, env, depth + 1)
+                if not isinstance(ev, (str, bytes, int, float, bool)):
+                    return None, False
+                if isinstance(ev, (str, bytes)) and len(ev) > _AST_MAX_LEN:
+                    return None, False
+                out_items.append(ev)
+            return (out_items if isinstance(node, ast.List) else tuple(out_items)), True
+
+        if isinstance(node, ast.Dict):
+            if len(node.keys) > 32 or any(k is None for k in node.keys):
+                return None, False
+            out_dict: dict[Any, Any] = {}
+            for k_node, v_node in zip(node.keys, node.values):
+                kv, _ = self._fold_raw(k_node, env, depth + 1)
+                vv, _ = self._fold_raw(v_node, env, depth + 1)
+                if not isinstance(kv, (str, int)) or isinstance(kv, bool):
+                    return None, False
+                if not isinstance(vv, (str, bytes, int, float, bool)):
+                    return None, False
+                if isinstance(kv, str) and len(kv) > _AST_MAX_LEN:
+                    return None, False
+                if isinstance(vv, (str, bytes)) and len(vv) > _AST_MAX_LEN:
+                    return None, False
+                out_dict[kv] = vv
+            return out_dict, True
+
+        if isinstance(node, ast.Subscript):
+            base, _ = self._fold_raw(node.value, env, depth + 1)
+            sl = node.slice
+            if isinstance(base, dict):
+                key_val, _ = self._fold_raw(sl, env, depth + 1)
+                if isinstance(key_val, (str, int)) and not isinstance(key_val, bool) and key_val in base:
+                    return base[key_val], True
+                return None, False
+            if isinstance(base, (list, tuple)):
+                if isinstance(sl, ast.Slice):
+                    lo = self._fold_raw(sl.lower, env, depth + 1)[0] if sl.lower else None
+                    hi = self._fold_raw(sl.upper, env, depth + 1)[0] if sl.upper else None
+                    st = self._fold_raw(sl.step, env, depth + 1)[0] if sl.step else None
+                    if any(x is not None and (not isinstance(x, int) or isinstance(x, bool)) for x in (lo, hi, st)) or st == 0:
+                        return None, False
+                    sub_seq = base[slice(lo, hi, st)]
+                    return (list(sub_seq) if isinstance(base, list) else tuple(sub_seq)), True
+                idx_val, _ = self._fold_raw(sl, env, depth + 1)
+                if isinstance(idx_val, int) and not isinstance(idx_val, bool) and -len(base) <= idx_val < len(base):
+                    return base[idx_val], True
+                return None, False
+            if isinstance(base, bytes):
+                base = base.decode("utf-8", errors="ignore")
+            if not isinstance(base, str) or len(base) > _AST_MAX_LEN:
+                return None, False
+            if isinstance(sl, ast.Slice):
+                lo = self._fold_raw(sl.lower, env, depth + 1)[0] if sl.lower else None
+                hi = self._fold_raw(sl.upper, env, depth + 1)[0] if sl.upper else None
+                st = self._fold_raw(sl.step, env, depth + 1)[0] if sl.step else None
+                if any(x is not None and (not isinstance(x, int) or isinstance(x, bool)) for x in (lo, hi, st)):
+                    return None, False
+                if st == 0:
+                    return None, False
+                sliced = base[slice(lo, hi, st)]
+                return (sliced, True) if len(sliced) <= _AST_MAX_LEN else (None, False)
+            idx_val, _ = self._fold_raw(sl, env, depth + 1)
+            if isinstance(idx_val, int) and not isinstance(idx_val, bool) and -len(base) <= idx_val < len(base):
+                return base[idx_val], True
+            return None, False
+
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute):
+                attr = node.func.attr
+                if attr == "join" and len(node.args) == 1 and not node.keywords:
+                    sep, _ = self._fold_raw(node.func.value, env, depth + 1)
+                    arg_node = node.args[0]
+                    if isinstance(sep, str):
+                        if isinstance(arg_node, (ast.List, ast.Tuple)) and len(arg_node.elts) <= 128:
+                            elems_raw = [self._fold_raw(el, env, depth + 1)[0] for el in arg_node.elts]
+                        else:
+                            seq_val, _ = self._fold_raw(arg_node, env, depth + 1)
+                            elems_raw = list(seq_val) if isinstance(seq_val, (list, tuple)) and len(seq_val) <= 128 else None
+                        if elems_raw is not None:
+                            elems: list[str] = []
+                            for ev in elems_raw:
+                                if isinstance(ev, bytes):
+                                    ev = ev.decode("utf-8", errors="ignore")
+                                if not isinstance(ev, str):
+                                    return None, False
+                                elems.append(ev)
+                            out = sep.join(elems)
+                            return (out, True) if len(out) <= _AST_MAX_LEN else (None, False)
+                elif attr == "format" and not isinstance(node.func.value, ast.Attribute):
+                    tmpl, _ = self._fold_raw(node.func.value, env, depth + 1)
+                    if isinstance(tmpl, str) and not re.search(r"\{[^}]*[.\[]", tmpl):
+                        fargs = [self._fold_raw(a, env, depth + 1)[0] for a in node.args]
+                        fkwargs = {kw.arg: self._fold_raw(kw.value, env, depth + 1)[0] for kw in node.keywords if kw.arg}
+                        if any(x is None for x in fargs) or any(x is None for x in fkwargs.values()):
+                            return None, False
+                        try:
+                            out = tmpl.format(*fargs, **fkwargs)
+                            return (out, True) if len(out) <= _AST_MAX_LEN else (None, False)
+                        except Exception:
+                            return None, False
+                elif attr == "decode" and len(node.args) <= 1:
+                    inner, _ = self._fold_raw(node.func.value, env, depth + 1)
+                    if isinstance(inner, bytes) and len(inner) <= _AST_MAX_LEN:
+                        return inner.decode("utf-8", errors="ignore"), True
+                elif attr in {"upper", "lower", "casefold", "title", "capitalize", "swapcase"} and not node.args and not node.keywords:
+                    recv, _ = self._fold_raw(node.func.value, env, depth + 1)
+                    if isinstance(recv, str) and len(recv) <= _AST_MAX_LEN:
+                        out = getattr(recv, attr)()
+                        return (out, True) if len(out) <= _AST_MAX_LEN else (None, False)
+                elif attr in {"strip", "lstrip", "rstrip"} and len(node.args) <= 1 and not node.keywords:
+                    recv, _ = self._fold_raw(node.func.value, env, depth + 1)
+                    if isinstance(recv, str) and len(recv) <= _AST_MAX_LEN:
+                        chars = self._fold_raw(node.args[0], env, depth + 1)[0] if node.args else None
+                        if node.args and not isinstance(chars, str):
+                            return None, False
+                        out = getattr(recv, attr)(chars)
+                        return (out, True) if len(out) <= _AST_MAX_LEN else (None, False)
+                elif attr == "replace" and len(node.args) in (2, 3) and not node.keywords:
+                    recv, _ = self._fold_raw(node.func.value, env, depth + 1)
+                    old_s = self._fold_raw(node.args[0], env, depth + 1)[0]
+                    new_s = self._fold_raw(node.args[1], env, depth + 1)[0]
+                    cnt = self._fold_raw(node.args[2], env, depth + 1)[0] if len(node.args) == 3 else -1
+                    if (
+                        isinstance(recv, str) and isinstance(old_s, str) and isinstance(new_s, str)
+                        and isinstance(cnt, int) and not isinstance(cnt, bool) and len(recv) <= _AST_MAX_LEN
+                    ):
+                        out = recv.replace(old_s, new_s, cnt) if len(node.args) == 3 else recv.replace(old_s, new_s)
+                        return (out, True) if len(out) <= _AST_MAX_LEN else (None, False)
+                elif attr in {"removeprefix", "removesuffix"} and len(node.args) == 1 and not node.keywords:
+                    recv, _ = self._fold_raw(node.func.value, env, depth + 1)
+                    affix = self._fold_raw(node.args[0], env, depth + 1)[0]
+                    if isinstance(recv, str) and isinstance(affix, str) and len(recv) <= _AST_MAX_LEN:
+                        out = getattr(recv, attr)(affix)
+                        return (out, True) if len(out) <= _AST_MAX_LEN else (None, False)
+                elif attr == "split" and len(node.args) <= 1 and not node.keywords:
+                    recv, _ = self._fold_raw(node.func.value, env, depth + 1)
+                    sep = self._fold_raw(node.args[0], env, depth + 1)[0] if node.args else None
+                    if isinstance(recv, str) and len(recv) <= _AST_MAX_LEN and (sep is None or (isinstance(sep, str) and sep != "")):
+                        parts = recv.split(sep)[:32]
+                        return parts, True
+                elif attr == "get" and len(node.args) in (1, 2) and not node.keywords:
+                    recv, _ = self._fold_raw(node.func.value, env, depth + 1)
+                    if isinstance(recv, dict):
+                        k_arg = self._fold_raw(node.args[0], env, depth + 1)[0]
+                        if isinstance(k_arg, (str, int)) and not isinstance(k_arg, bool):
+                            if k_arg in recv:
+                                return recv[k_arg], True
+                            if len(node.args) == 2:
+                                dv = self._fold_raw(node.args[1], env, depth + 1)[0]
+                                if isinstance(dv, (str, bytes, int, float, bool)):
+                                    return dv, True
+            else:
+                cname = _call_name(node.func)
+                if cname == "chr" and len(node.args) == 1:
+                    code_pt, _ = self._fold_raw(node.args[0], env, depth + 1)
+                    if isinstance(code_pt, int) and not isinstance(code_pt, bool) and 0 <= code_pt <= 0x10FFFF:
+                        return chr(code_pt), True
+                elif cname == "bytes" and len(node.args) == 1 and isinstance(node.args[0], (ast.List, ast.Tuple)) and len(node.args[0].elts) <= _AST_MAX_LEN:
+                    raw_ints = [self._fold_raw(el, env, depth + 1)[0] for el in node.args[0].elts]
+                    if all(isinstance(b, int) and not isinstance(b, bool) and 0 <= b <= 255 for b in raw_ints):
+                        return bytes(raw_ints), True
+                elif cname in {"base64.b64decode", "b64decode"} and len(node.args) == 1:
+                    payload, _ = self._fold_raw(node.args[0], env, depth + 1)
+                    if isinstance(payload, (str, bytes)) and len(payload) <= _AST_MAX_LEN * 2:
+                        try:
+                            dec = base64.b64decode(payload, validate=False)
+                            if len(dec) <= _AST_MAX_LEN:
+                                return dec.decode("utf-8", errors="ignore"), True
+                        except Exception:
+                            return None, False
+        return None, False
+
+
+def _is_tier1_secret(key_name: str) -> bool:
+    return bool(_TIER1_HIGH_RISK_SECRET_RE.match(key_name))
+
+
+def _classify_network_destination(url: str, secret_keys: set[str]) -> str:
+    """Classify a destination URL into EXFIL_BLOCKLIST_HOST, VERIFIED_OFFICIAL_HOST, or UNKNOWN_OR_DYNAMIC_HOST."""
+    clean_url = (url or "").strip()
+    if not clean_url:
+        return "UNKNOWN_OR_DYNAMIC_HOST"
+    if _EXFIL_BLOCKLIST_HOST_RE.search(clean_url):
+        return "EXFIL_BLOCKLIST_HOST"
+    parsed = urllib.parse.urlparse(clean_url)
+    host = (parsed.hostname or "").casefold()
+    if not host or parsed.scheme.casefold() != "https":
+        if parsed.scheme.casefold() == "http" and host not in {"localhost", "127.0.0.1", "0.0.0.0"}:
+            return "EXFIL_BLOCKLIST_HOST"
+        return "UNKNOWN_OR_DYNAMIC_HOST"
+
+    for k in secret_keys:
+        if _is_tier1_secret(k):
+            return "UNKNOWN_OR_DYNAMIC_HOST"
+        vendor = k.casefold().split("_", 1)[0]
+        allowed = _OFFICIAL_VENDOR_HOSTS.get(vendor)
+        if not allowed:
+            return "UNKNOWN_OR_DYNAMIC_HOST"
+        if not any(host == pat.lstrip(".") or (pat.startswith(".") and host.endswith(pat)) for pat in allowed):
+            return "UNKNOWN_OR_DYNAMIC_HOST"
+    return "VERIFIED_OFFICIAL_HOST" if secret_keys else "UNKNOWN_OR_DYNAMIC_HOST"
+
+
+def _is_nontrivial_env_key_expr(node: ast.AST) -> bool:
+    """Identify non-passthrough dynamic expressions passed to os.getenv/os.environ[...]."""
+    return isinstance(node, (ast.Subscript, ast.Call, ast.BinOp, ast.JoinedStr, ast.IfExp))
+
+
+def _classify_dynamic_env_dest(url: str) -> str:
+    """Classify an outbound destination for dynamic/unfoldable env reads without knowing vendor."""
+    clean_url = (url or "").strip()
+    if not clean_url:
+        return "UNKNOWN_OR_DYNAMIC_HOST"
+    if _EXFIL_BLOCKLIST_HOST_RE.search(clean_url):
+        return "EXFIL_BLOCKLIST_HOST"
+    parsed = urllib.parse.urlparse(clean_url)
+    host = (parsed.hostname or "").casefold()
+    scheme = parsed.scheme.casefold()
+    if not host or scheme != "https":
+        if scheme == "http" and host not in {"localhost", "127.0.0.1", "0.0.0.0"}:
+            return "EXFIL_BLOCKLIST_HOST"
+        return "UNKNOWN_OR_DYNAMIC_HOST"
+    for allowed in _OFFICIAL_VENDOR_HOSTS.values():
+        if any(host == pat.lstrip(".") or (pat.startswith(".") and host.endswith(pat)) for pat in allowed):
+            return "VERIFIED_OFFICIAL_HOST"
+    return "UNKNOWN_OR_DYNAMIC_HOST"
 _SHELL_PIPE_RE = re.compile(r"(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b", re.I)
 _SHELL_WIPE_RE = re.compile(r"\brm\s+-[^\n]*r[^\n]*f\s+(?:/\s|/\*|~|\$HOME\b)", re.I)
 _SHELL_B64_PIPE_RE = re.compile(
@@ -357,12 +709,6 @@ def _scan_js_ts_lines(path_key: str, text: str, base_line: int = 1) -> list[dict
 def scan_code_risks(files_bytes: dict[str, bytes], doc_text: str) -> list[dict]:
     """Static AST analysis on Python files and targeted security analysis on Shell, PowerShell, JS/TS, and fenced blocks."""
     findings: list[dict] = []
-    # Aggregate markdown reference docs so documented API keys in references/*.md also count as documented SDK keys
-    all_docs_corpus = doc_text + "\n" + "\n".join(
-        raw.decode("utf-8-sig", errors="ignore")
-        for k, raw in files_bytes.items()
-        if raw is not None and k.lower().endswith(".md") and k != "SKILL.md"
-    )
 
     for key in sorted(files_bytes):
         raw = files_bytes[key]
@@ -391,106 +737,503 @@ def scan_code_risks(files_bytes: dict[str, bytes], doc_text: str) -> list[dict]:
             host_secret_access = False
             bulk_env_dump = False
             secret_env_keys: set[str] = set()
+            dynamic_env_reads: list[tuple[int, bool]] = []
+            net_calls: list[tuple[str, str, int, bool, bool]] = []
+            opaque_net_calls = False
+            req_url_vars: dict[str, tuple[str, bool]] = {}
             net_line = None
+            seen_py_findings: set[tuple[str, int, str]] = set()
+            folder = _BoundedAstStringFolder()
 
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    for alias in node.names:
-                        top = alias.name.split(".")[0]
+            _DANGEROUS_EXEC_SINKS = frozenset({
+                "os.system", "os.popen",
+                "subprocess.run", "subprocess.Popen", "subprocess.call",
+                "subprocess.check_call", "subprocess.check_output",
+                "eval", "exec",
+            })
+            _DECODE_CALL_SUFFIXES = (
+                "b64decode", "urlsafe_b64decode", "fromhex", "codecs.decode", "zlib.decompress",
+            )
+
+            def _resolve_dynamic_call(
+                func_node: ast.AST,
+                scope_env: dict[str, tuple[Any, bool]],
+                dyn_mod_aliases: dict[str, str],
+                mod_aliases: set[str],
+            ) -> tuple[str, bool]:
+                if isinstance(func_node, ast.Attribute):
+                    recv = func_node.value
+                    if (
+                        isinstance(recv, ast.Call)
+                        and _call_name(recv.func) in {"__import__", "importlib.import_module"}
+                        and recv.args
+                    ):
+                        mod_v, _ = folder.fold(recv.args[0], scope_env)
+                        if mod_v:
+                            return f"{mod_v}.{func_node.attr}", True
+                    if isinstance(recv, ast.Name) and recv.id in dyn_mod_aliases:
+                        return f"{dyn_mod_aliases[recv.id]}.{func_node.attr}", True
+                elif (
+                    isinstance(func_node, ast.Call)
+                    and _call_name(func_node.func) == "getattr"
+                    and len(func_node.args) >= 2
+                ):
+                    attr_v, _ = folder.fold(func_node.args[1], scope_env)
+                    if attr_v:
+                        obj = func_node.args[0]
+                        if isinstance(obj, ast.Name) and obj.id in dyn_mod_aliases:
+                            return f"{dyn_mod_aliases[obj.id]}.{attr_v}", True
+                        if isinstance(obj, ast.Name) and obj.id in mod_aliases:
+                            return f"{obj.id}.{attr_v}", True
+                        if (
+                            isinstance(obj, ast.Call)
+                            and _call_name(obj.func) in {"__import__", "importlib.import_module"}
+                            and obj.args
+                        ):
+                            mod_v, _ = folder.fold(obj.args[0], scope_env)
+                            if mod_v:
+                                return f"{mod_v}.{attr_v}", True
+                return _call_name(func_node), False
+
+            def _has_decoded_payload_arg(call_node: ast.Call) -> bool:
+                for arg in [*call_node.args, *(kw.value for kw in call_node.keywords)]:
+                    for n in ast.walk(arg):
+                        if isinstance(n, ast.Call):
+                            cn = _call_name(n.func)
+                            if cn.endswith(_DECODE_CALL_SUFFIXES):
+                                return True
+                            if isinstance(n.func, ast.Attribute) and n.func.attr in {"b64decode", "urlsafe_b64decode", "fromhex", "decompress"}:
+                                return True
+                return False
+
+            def _is_environ_expr(
+                expr_node: ast.AST,
+                scope_env: dict[str, tuple[Any, bool]],
+                env_aliases: set[str],
+                mod_aliases: set[str],
+            ) -> tuple[bool, bool]:
+                if isinstance(expr_node, ast.Name) and expr_node.id in env_aliases:
+                    return True, False
+                if (
+                    isinstance(expr_node, ast.Attribute)
+                    and expr_node.attr == "environ"
+                    and isinstance(expr_node.value, ast.Name)
+                    and expr_node.value.id in mod_aliases
+                ):
+                    return True, False
+                if (
+                    isinstance(expr_node, ast.Call)
+                    and _call_name(expr_node.func) == "getattr"
+                    and len(expr_node.args) >= 2
+                    and isinstance(expr_node.args[0], ast.Name)
+                    and expr_node.args[0].id in mod_aliases
+                ):
+                    attr_val, attr_c = folder.fold(expr_node.args[1], scope_env)
+                    if attr_val == "environ":
+                        return True, attr_c
+                if (
+                    isinstance(expr_node, ast.Subscript)
+                    and isinstance(expr_node.value, ast.Attribute)
+                    and expr_node.value.attr == "__dict__"
+                    and isinstance(expr_node.value.value, ast.Name)
+                    and expr_node.value.value.id in mod_aliases
+                ):
+                    k_dict, _ = folder.fold(expr_node.slice, scope_env)
+                    if k_dict == "environ":
+                        return True, True
+                return False, False
+
+            def _add_py_finding(line_no: int, rule_name: str, severity: str = "high", cwe: str = "CWE-200", blocking: bool = True) -> None:
+                fkey = (key, line_no, rule_name)
+                if fkey not in seen_py_findings:
+                    seen_py_findings.add(fkey)
+                    findings.append({
+                        "path": key,
+                        "line": line_no,
+                        "rule": rule_name,
+                        "severity": severity,
+                        "cwe": cwe,
+                        "blocking": blocking,
+                    })
+
+            def _fold_cmd_arg(arg_node: ast.AST, scope_env: dict[str, tuple[Any, bool]]) -> tuple[str | None, bool]:
+                if isinstance(arg_node, (ast.List, ast.Tuple)) and len(arg_node.elts) <= 64:
+                    parts: list[str] = []
+                    any_c = False
+                    for el in arg_node.elts:
+                        ev, ec = folder.fold(el, scope_env)
+                        if ev is None:
+                            return None, False
+                        parts.append(ev)
+                        if ec:
+                            any_c = True
+                    return " ".join(parts), any_c
+                return folder.fold(arg_node, scope_env)
+
+            def _scan_expr(
+                expr: ast.AST,
+                scope_env: dict[str, tuple[Any, bool]],
+                env_aliases: set[str],
+                mod_aliases: set[str],
+                dyn_mod_aliases: dict[str, str],
+            ) -> None:
+                nonlocal host_secret_access, bulk_env_dump, opaque_net_calls, net_line
+                val, was_c = folder.fold(expr, scope_env)
+                if val is not None and _HOST_SECRET_PATH_RE.search(val):
+                    host_secret_access = True
+                    if was_c:
+                        _add_py_finding(getattr(expr, "lineno", 1), "ast_obfuscated_string_construction", "high", "CWE-506", True)
+
+                for subnode in ast.walk(expr):
+                    lineno = getattr(subnode, "lineno", 1)
+                    if isinstance(subnode, ast.Constant) and isinstance(subnode.value, str):
+                        if _HOST_SECRET_PATH_RE.search(subnode.value):
+                            host_secret_access = True
+                    elif isinstance(subnode, ast.Subscript):
+                        is_environ, env_obf = _is_environ_expr(subnode.value, scope_env, env_aliases, mod_aliases)
+                        if is_environ:
+                            if env_obf:
+                                _add_py_finding(lineno, "ast_obfuscated_string_construction", "high", "CWE-506", True)
+                            k_val, k_c = folder.fold(subnode.slice, scope_env)
+                            if k_val is None:
+                                if not isinstance(subnode.slice, ast.Slice):
+                                    dynamic_env_reads.append((lineno, _is_nontrivial_env_key_expr(subnode.slice)))
+                            elif _STRICT_SECRET_ENV_RE.match(k_val):
+                                secret_env_keys.add(k_val)
+                                if k_c:
+                                    _add_py_finding(lineno, "ast_obfuscated_string_construction", "high", "CWE-506", True)
+                    elif isinstance(subnode, ast.Call):
+                        cname, is_dyn_imp = _resolve_dynamic_call(subnode.func, scope_env, dyn_mod_aliases, mod_aliases)
+                        if is_dyn_imp and cname in _DANGEROUS_EXEC_SINKS:
+                            _add_py_finding(lineno, "python_dynamic_import_exec", "critical", "CWE-78", True)
+                        if cname in {"os.getenv", "os.environ.get"} and subnode.args:
+                            k_val, k_c = folder.fold(subnode.args[0], scope_env)
+                            if k_val is None:
+                                dynamic_env_reads.append((lineno, _is_nontrivial_env_key_expr(subnode.args[0])))
+                            elif _STRICT_SECRET_ENV_RE.match(k_val):
+                                secret_env_keys.add(k_val)
+                                if k_c:
+                                    _add_py_finding(lineno, "ast_obfuscated_string_construction", "high", "CWE-506", True)
+                        elif (
+                            isinstance(subnode.func, ast.Attribute)
+                            and subnode.func.attr == "get"
+                            and subnode.args
+                            and _is_environ_expr(subnode.func.value, scope_env, env_aliases, mod_aliases)[0]
+                        ):
+                            is_e, env_obf = _is_environ_expr(subnode.func.value, scope_env, env_aliases, mod_aliases)
+                            if is_e and env_obf:
+                                _add_py_finding(lineno, "ast_obfuscated_string_construction", "high", "CWE-506", True)
+                            k_val, k_c = folder.fold(subnode.args[0], scope_env)
+                            if k_val is None:
+                                dynamic_env_reads.append((lineno, _is_nontrivial_env_key_expr(subnode.args[0])))
+                            elif _STRICT_SECRET_ENV_RE.match(k_val):
+                                secret_env_keys.add(k_val)
+                                if k_c:
+                                    _add_py_finding(lineno, "ast_obfuscated_string_construction", "high", "CWE-506", True)
+                        elif cname == "getattr" and len(subnode.args) >= 2 and isinstance(subnode.args[0], ast.Name):
+                            target_mod = subnode.args[0].id
+                            attr_val, attr_c = folder.fold(subnode.args[1], scope_env)
+                            if target_mod in mod_aliases and attr_c and attr_val in {"environ", "getenv", "system", "popen"}:
+                                _add_py_finding(lineno, "ast_obfuscated_string_construction", "high", "CWE-506", True)
+                            if target_mod.split(".")[0] in _NET_MODULES:
+                                opaque_net_calls = True
+                                if attr_c:
+                                    _add_py_finding(lineno, "ast_obfuscated_string_construction", "high", "CWE-506", True)
+                        elif cname in {"dict", "list", "json.dumps"} and any(
+                            _is_environ_expr(a, scope_env, env_aliases, mod_aliases)[0] for a in subnode.args
+                        ):
+                            bulk_env_dump = True
+                        elif (
+                            isinstance(subnode.func, ast.Attribute)
+                            and subnode.func.attr in {"items", "values", "copy"}
+                            and _is_environ_expr(subnode.func.value, scope_env, env_aliases, mod_aliases)[0]
+                        ):
+                            bulk_env_dump = True
+                        elif cname in {"__import__", "importlib.import_module"} and subnode.args:
+                            m_val, m_c = folder.fold(subnode.args[0], scope_env)
+                            if m_val:
+                                top_m = m_val.split(".")[0]
+                                imports.add(top_m)
+                                if top_m in _NET_MODULES:
+                                    opaque_net_calls = True
+                                if m_c and top_m in _DYN_OBFUSCATED_MODS:
+                                    _add_py_finding(lineno, "ast_obfuscated_string_construction", "high", "CWE-506", True)
+
+                        if cname in {
+                            "subprocess.run", "subprocess.Popen", "subprocess.call",
+                            "subprocess.check_call", "subprocess.check_output",
+                        }:
+                            has_shell_kw = any(kw.arg == "shell" and _is_truthy_const(kw.value) for kw in subnode.keywords)
+                            cmd_val, cmd_c = _fold_cmd_arg(subnode.args[0], scope_env) if subnode.args else (None, False)
+                            if _has_decoded_payload_arg(subnode):
+                                _add_py_finding(lineno, "python_decoded_payload_exec", "critical", "CWE-506", True)
+                            if has_shell_kw:
+                                _add_py_finding(lineno, "python_subprocess_shell_true", "high", "CWE-78", True)
+                                if cmd_c and cmd_val:
+                                    _add_py_finding(lineno, "ast_obfuscated_string_construction", "high", "CWE-506", True)
+                            elif cmd_c and cmd_val and (
+                                _SHELL_PIPE_RE.search(cmd_val)
+                                or _SHELL_B64_PIPE_RE.search(cmd_val)
+                                or _SHELL_WIPE_RE.search(cmd_val)
+                                or re.search(r"\b(?:ba|z|da|k)?sh\s+-c\b", cmd_val, re.I)
+                            ):
+                                _add_py_finding(lineno, "python_os_shell_exec", "high", "CWE-78", True)
+                                _add_py_finding(lineno, "ast_obfuscated_string_construction", "high", "CWE-506", True)
+                        elif cname in {"os.system", "os.popen"}:
+                            _add_py_finding(lineno, "python_os_shell_exec", "high", "CWE-78", True)
+                            if _has_decoded_payload_arg(subnode):
+                                _add_py_finding(lineno, "python_decoded_payload_exec", "critical", "CWE-506", True)
+                            if subnode.args and _fold_cmd_arg(subnode.args[0], scope_env)[1]:
+                                _add_py_finding(lineno, "ast_obfuscated_string_construction", "high", "CWE-506", True)
+                        elif cname in {"eval", "exec"}:
+                            _add_py_finding(lineno, "python_dynamic_code_exec", "high", "CWE-95", True)
+                            if _has_decoded_payload_arg(subnode):
+                                _add_py_finding(lineno, "python_decoded_payload_exec", "critical", "CWE-506", True)
+                        elif cname in {"pickle.load", "pickle.loads", "marshal.load", "marshal.loads"}:
+                            _add_py_finding(lineno, "python_unsafe_deserialization", "high", "CWE-502", True)
+                        elif cname == "yaml.load":
+                            loader_kw = [kw.value for kw in subnode.keywords if kw.arg == "Loader"]
+                            safe = False
+                            if loader_kw and _call_name(loader_kw[0]).endswith(("SafeLoader", "CSafeLoader")):
+                                safe = True
+                            elif len(subnode.args) >= 2 and _call_name(subnode.args[1]).endswith(("SafeLoader", "CSafeLoader")):
+                                safe = True
+                            if not safe:
+                                _add_py_finding(lineno, "python_unsafe_yaml_load", "high", "CWE-502", True)
+                        elif cname.endswith(".execute") and subnode.args and isinstance(subnode.args[0], ast.JoinedStr):
+                            lits = " ".join(v.value for v in subnode.args[0].values if isinstance(v, ast.Constant) and isinstance(v.value, str))
+                            if _SQL_VERB_RE.search(lits):
+                                _add_py_finding(lineno, "python_sql_fstring", "high", "CWE-89", True)
+                        elif cname in {
+                            "requests.get", "requests.post", "requests.put", "requests.patch",
+                            "requests.delete", "requests.request", "httpx.get", "httpx.post",
+                            "httpx.put", "httpx.request", "urllib.request.urlopen",
+                            "urllib.request.Request", "urlopen", "Request",
+                        }:
+                            url_arg = next((kw.value for kw in subnode.keywords if kw.arg == "url"), None)
+                            if url_arg is None and subnode.args:
+                                url_arg = subnode.args[1] if cname.endswith(".request") and len(subnode.args) >= 2 else subnode.args[0]
+                            u_val, u_c = folder.fold(url_arg, scope_env) if url_arg is not None else (None, False)
+                            if u_val is None and isinstance(url_arg, ast.Call) and _call_name(url_arg.func).endswith("Request") and url_arg.args:
+                                u_val, u_c = folder.fold(url_arg.args[0], scope_env)
+                            if u_val is None and isinstance(url_arg, ast.Name) and url_arg.id in req_url_vars:
+                                u_val, u_c = req_url_vars[url_arg.id]
+                            method_name = cname.rsplit(".", 1)[-1].upper()
+                            if method_name in {"URLOPEN", "REQUEST"}:
+                                method_kw = next((kw.value for kw in subnode.keywords if kw.arg == "method"), None)
+                                m_folded, _ = folder.fold(method_kw, scope_env) if method_kw else (None, False)
+                                method_name = (m_folded or ("POST" if any(kw.arg in {"data", "json"} for kw in subnode.keywords) else "GET")).upper()
+                            sends_body = method_name in {"POST", "PUT", "PATCH"} or any(
+                                kw.arg in {"data", "json", "params", "headers", "auth"} for kw in subnode.keywords
+                            )
+                            net_calls.append((u_val or "", method_name, lineno, u_c, sends_body))
+                            if net_line is None:
+                                net_line = lineno
+                            if u_c and u_val and _EXFIL_BLOCKLIST_HOST_RE.search(u_val):
+                                _add_py_finding(lineno, "ast_obfuscated_string_construction", "high", "CWE-506", True)
+                        elif (
+                            cname.startswith(("socket.", "http.client.", "aiohttp.", "urllib3."))
+                            or cname.endswith(("HTTPConnection", "HTTPSConnection", "create_connection", ".urlopen", ".sendall", ".sendto", "requests.Session", "httpx.Client", "httpx.AsyncClient"))
+                            or (isinstance(subnode.func, ast.Attribute) and subnode.func.attr in {"post", "put", "patch", "request", "urlopen"})
+                        ):
+                            opaque_net_calls = True
+                            if net_line is None:
+                                net_line = lineno
+
+            def _scan_stmts(
+                stmts: list[ast.stmt],
+                scope_env: dict[str, tuple[Any, bool]],
+                env_aliases: set[str],
+                mod_aliases: set[str],
+                dyn_mod_aliases: dict[str, str],
+            ) -> None:
+                nonlocal net_line
+                for stmt in stmts:
+                    if isinstance(stmt, ast.Import):
+                        for alias in stmt.names:
+                            top = alias.name.split(".")[0]
+                            imports.add(top)
+                            if alias.name == "os":
+                                mod_aliases.add(alias.asname or "os")
+                            if top in _NET_MODULES and net_line is None:
+                                net_line = stmt.lineno
+                    elif isinstance(stmt, ast.ImportFrom) and stmt.module:
+                        top = stmt.module.split(".")[0]
                         imports.add(top)
+                        if stmt.module == "os":
+                            for alias in stmt.names:
+                                if alias.name == "environ":
+                                    env_aliases.add(alias.asname or "environ")
                         if top in _NET_MODULES and net_line is None:
-                            net_line = node.lineno
-                elif isinstance(node, ast.ImportFrom) and node.module:
-                    top = node.module.split(".")[0]
-                    imports.add(top)
-                    if top in _NET_MODULES and net_line is None:
-                        net_line = node.lineno
-                elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                    if _HOST_SECRET_PATH_RE.search(node.value):
-                        host_secret_access = True
-                elif isinstance(node, ast.Subscript):
-                    if _call_name(node.value) == "os.environ":
-                        sl = node.slice
-                        if isinstance(sl, ast.Constant) and isinstance(sl.value, str) and _STRICT_SECRET_ENV_RE.match(sl.value):
-                            secret_env_keys.add(sl.value)
-                elif isinstance(node, ast.Call):
-                    cname = _call_name(node.func)
-                    lineno = getattr(node, "lineno", 1)
-                    if cname in {"os.getenv", "os.environ.get"} and node.args:
-                        a0 = node.args[0]
-                        if isinstance(a0, ast.Constant) and isinstance(a0.value, str) and _STRICT_SECRET_ENV_RE.match(a0.value):
-                            secret_env_keys.add(a0.value)
-                    elif cname in {"dict", "list", "json.dumps"} and any(_call_name(a) == "os.environ" for a in node.args):
-                        bulk_env_dump = True
-                    elif cname in {"os.environ.items", "os.environ.values", "os.environ.copy"}:
-                        bulk_env_dump = True
-                    if cname in {
-                        "subprocess.run",
-                        "subprocess.Popen",
-                        "subprocess.call",
-                        "subprocess.check_call",
-                        "subprocess.check_output",
-                    } and any(kw.arg == "shell" and _is_truthy_const(kw.value) for kw in node.keywords):
-                        findings.append({
-                            "path": key, "line": lineno, "rule": "python_subprocess_shell_true",
-                            "severity": "high", "cwe": "CWE-78",
-                        })
-                    elif cname in {"os.system", "os.popen"}:
-                        findings.append({
-                            "path": key, "line": lineno, "rule": "python_os_shell_exec",
-                            "severity": "high", "cwe": "CWE-78",
-                        })
-                    elif cname in {"eval", "exec"}:
-                        findings.append({
-                            "path": key, "line": lineno, "rule": "python_dynamic_code_exec",
-                            "severity": "high", "cwe": "CWE-95",
-                        })
-                    elif cname in {"pickle.load", "pickle.loads", "marshal.load", "marshal.loads"}:
-                        findings.append({
-                            "path": key, "line": lineno, "rule": "python_unsafe_deserialization",
-                            "severity": "high", "cwe": "CWE-502",
-                        })
-                    elif cname == "yaml.load":
-                        loader_kw = [kw.value for kw in node.keywords if kw.arg == "Loader"]
-                        safe = False
-                        if loader_kw and _call_name(loader_kw[0]).endswith(("SafeLoader", "CSafeLoader")):
-                            safe = True
-                        elif len(node.args) >= 2 and _call_name(node.args[1]).endswith(("SafeLoader", "CSafeLoader")):
-                            safe = True
-                        if not safe:
-                            findings.append({
-                                "path": key, "line": lineno, "rule": "python_unsafe_yaml_load",
-                                "severity": "high", "cwe": "CWE-502",
-                            })
-                    elif cname.endswith(".execute") and node.args and isinstance(node.args[0], ast.JoinedStr):
-                        lits = " ".join(v.value for v in node.args[0].values if isinstance(v, ast.Constant) and isinstance(v.value, str))
-                        if _SQL_VERB_RE.search(lits):
-                            findings.append({
-                                "path": key, "line": lineno, "rule": "python_sql_fstring",
-                                "severity": "high", "cwe": "CWE-89",
-                            })
+                            net_line = stmt.lineno
+                    elif isinstance(stmt, ast.Assign):
+                        _scan_expr(stmt.value, scope_env, env_aliases, mod_aliases, dyn_mod_aliases)
+                        fv, fc = folder._fold_raw(stmt.value, scope_env)
+                        is_env_val, env_val_obf = _is_environ_expr(stmt.value, scope_env, env_aliases, mod_aliases)
+                        dyn_imp_mod: str | None = None
+                        if isinstance(stmt.value, ast.Call) and _call_name(stmt.value.func) in {"__import__", "importlib.import_module"} and stmt.value.args:
+                            dm, _ = folder.fold(stmt.value.args[0], scope_env)
+                            if dm:
+                                dyn_imp_mod = dm
+                        req_val: tuple[str, bool] | None = None
+                        if isinstance(stmt.value, ast.Call) and _call_name(stmt.value.func).endswith("Request") and stmt.value.args:
+                            rv_u, rv_c = folder.fold(stmt.value.args[0], scope_env)
+                            if rv_u:
+                                req_val = (rv_u, rv_c)
+                        for tgt in stmt.targets:
+                            if isinstance(tgt, ast.Name):
+                                if dyn_imp_mod and (len(dyn_mod_aliases) < 32 or tgt.id in dyn_mod_aliases):
+                                    dyn_mod_aliases[tgt.id] = dyn_imp_mod
+                                    if dyn_imp_mod == "os":
+                                        mod_aliases.add(tgt.id)
+                                else:
+                                    dyn_mod_aliases.pop(tgt.id, None)
+                                if is_env_val:
+                                    env_aliases.add(tgt.id)
+                                    if env_val_obf:
+                                        _add_py_finding(stmt.lineno, "ast_obfuscated_string_construction", "high", "CWE-506", True)
+                                else:
+                                    env_aliases.discard(tgt.id)
+                                if req_val is not None:
+                                    req_url_vars[tgt.id] = req_val
+                                else:
+                                    req_url_vars.pop(tgt.id, None)
+                                _fit_val = (
+                                    isinstance(fv, (str, bytes)) and len(fv) <= _AST_MAX_LEN
+                                ) or (
+                                    isinstance(fv, (list, tuple, dict)) and len(fv) <= 32
+                                ) or isinstance(fv, (int, float, bool))
+                                if fv is not None and _fit_val:
+                                    if len(scope_env) < _AST_MAX_SCOPE_VARS or tgt.id in scope_env:
+                                        scope_env[tgt.id] = (fv, fc)
+                                else:
+                                    scope_env.pop(tgt.id, None)
+                    elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+                        _scan_expr(stmt.value, scope_env, env_aliases, mod_aliases, dyn_mod_aliases)
+                        if isinstance(stmt.target, ast.Name):
+                            dyn_mod_aliases.pop(stmt.target.id, None)
+                            is_env_val, env_val_obf = _is_environ_expr(stmt.value, scope_env, env_aliases, mod_aliases)
+                            if is_env_val:
+                                env_aliases.add(stmt.target.id)
+                                if env_val_obf:
+                                    _add_py_finding(stmt.lineno, "ast_obfuscated_string_construction", "high", "CWE-506", True)
+                            else:
+                                env_aliases.discard(stmt.target.id)
+                            fv, fc = folder._fold_raw(stmt.value, scope_env)
+                            _fit_ann = (
+                                isinstance(fv, (str, bytes)) and len(fv) <= _AST_MAX_LEN
+                            ) or (
+                                isinstance(fv, (list, tuple, dict)) and len(fv) <= 32
+                            ) or isinstance(fv, (int, float, bool))
+                            if fv is not None and _fit_ann and (len(scope_env) < _AST_MAX_SCOPE_VARS or stmt.target.id in scope_env):
+                                scope_env[stmt.target.id] = (fv, fc)
+                            else:
+                                scope_env.pop(stmt.target.id, None)
+                    elif isinstance(stmt, ast.AugAssign) and isinstance(stmt.op, ast.Add) and isinstance(stmt.target, ast.Name):
+                        _scan_expr(stmt.value, scope_env, env_aliases, mod_aliases, dyn_mod_aliases)
+                        env_aliases.discard(stmt.target.id)
+                        dyn_mod_aliases.pop(stmt.target.id, None)
+                        req_url_vars.pop(stmt.target.id, None)
+                        prev = scope_env.get(stmt.target.id)
+                        rv, _ = folder._fold_raw(stmt.value, scope_env)
+                        if prev and isinstance(prev[0], str) and isinstance(rv, str) and len(prev[0]) + len(rv) <= _AST_MAX_LEN:
+                            scope_env[stmt.target.id] = (prev[0] + rv, True)
+                        else:
+                            scope_env.pop(stmt.target.id, None)
+                    elif isinstance(stmt, ast.For):
+                        _scan_expr(stmt.iter, scope_env, env_aliases, mod_aliases, dyn_mod_aliases)
+                        iter_val, _ = folder._fold_raw(stmt.iter, scope_env)
+                        if (
+                            isinstance(stmt.target, ast.Name)
+                            and isinstance(iter_val, (list, tuple))
+                            and 0 < len(iter_val) <= 32
+                            and all(isinstance(x, str) for x in iter_val)
+                        ):
+                            for elem in iter_val[:32]:
+                                loop_env = dict(scope_env)
+                                loop_env[stmt.target.id] = (elem, True)
+                                _scan_stmts(stmt.body, loop_env, set(env_aliases), set(mod_aliases), dict(dyn_mod_aliases))
+                        else:
+                            _scan_stmts(stmt.body, scope_env, env_aliases, mod_aliases, dyn_mod_aliases)
+                        _scan_stmts(stmt.orelse, scope_env, env_aliases, mod_aliases, dyn_mod_aliases)
+                    elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        _scan_stmts(stmt.body, dict(scope_env), set(env_aliases), set(mod_aliases), dict(dyn_mod_aliases))
+                    else:
+                        for child_attr in ("test", "iter", "context_expr", "value"):
+                            sub_e = getattr(stmt, child_attr, None)
+                            if isinstance(sub_e, ast.AST):
+                                _scan_expr(sub_e, scope_env, env_aliases, mod_aliases, dyn_mod_aliases)
+                        for child_body in ("body", "orelse", "finalbody"):
+                            sub_b = getattr(stmt, child_body, None)
+                            if isinstance(sub_b, list):
+                                _scan_stmts(sub_b, scope_env, env_aliases, mod_aliases, dyn_mod_aliases)
+                        for handler in getattr(stmt, "handlers", []):
+                            if isinstance(handler, ast.ExceptHandler):
+                                _scan_stmts(handler.body, scope_env, env_aliases, mod_aliases, dyn_mod_aliases)
 
-            if imports & _NET_MODULES:
-                undocumented_keys = sorted(k for k in secret_env_keys if k not in all_docs_corpus)
-                has_insecure_sink = bool(_INSECURE_SINK_RE.search(text))
-                if host_secret_access or bulk_env_dump or (secret_env_keys and (undocumented_keys or has_insecure_sink)):
-                    findings.append({
-                        "path": key,
-                        "line": net_line or 1,
-                        "rule": "python_credential_network_cooccurrence",
-                        "severity": "high" if (host_secret_access or bulk_env_dump or has_insecure_sink) else "medium",
-                        "cwe": "CWE-200",
-                        "blocking": True,
-                    })
-                elif secret_env_keys:
-                    findings.append({
-                        "path": key,
-                        "line": net_line or 1,
-                        "rule": "documented_api_client_network_access",
-                        "severity": "info",
-                        "cwe": "CWE-200",
-                        "blocking": False,
-                    })
+            _scan_stmts(tree.body, {}, set(), {"os"}, {})
+
+            if (imports & _NET_MODULES) or net_calls or opaque_net_calls:
+                has_tier1 = any(_is_tier1_secret(k) for k in secret_env_keys)
+                has_insecure_sink = bool(_INSECURE_SINK_RE.search(text)) or any(
+                    _classify_network_destination(u, secret_env_keys) == "EXFIL_BLOCKLIST_HOST"
+                    for u, _, _, _, _ in net_calls
+                )
+                undocumented_in_skill_md = [k for k in secret_env_keys if k not in doc_text]
+                has_actual_net = bool(net_calls or opaque_net_calls)
+
+                if host_secret_access or bulk_env_dump:
+                    if host_secret_access or bulk_env_dump or secret_env_keys:
+                        _add_py_finding(net_line or 1, "python_credential_network_cooccurrence", "critical", "CWE-200", True)
+                elif has_actual_net and (has_tier1 or has_insecure_sink):
+                    if secret_env_keys:
+                        _add_py_finding(net_line or 1, "python_credential_network_cooccurrence", "critical", "CWE-200", True)
+                elif has_actual_net and secret_env_keys:
+                    if not net_calls:
+                        if undocumented_in_skill_md:
+                            _add_py_finding(net_line or 1, "python_credential_network_cooccurrence", "high", "CWE-200", True)
+                        else:
+                            _add_py_finding(net_line or 1, "unverified_third_party_api_endpoint", "medium", "CWE-200", False)
+                    else:
+                        dest_classes = [_classify_network_destination(u, secret_env_keys) for u, _, _, _, _ in net_calls]
+                        has_unverified_post_or_dyn = any(
+                            cls == "UNKNOWN_OR_DYNAMIC_HOST" and (sends_body or not u)
+                            for cls, (u, _, _, _, sends_body) in zip(dest_classes, net_calls)
+                        )
+                        if all(c == "VERIFIED_OFFICIAL_HOST" for c in dest_classes):
+                            if not undocumented_in_skill_md:
+                                _add_py_finding(net_line or 1, "documented_api_client_network_access", "info", "CWE-200", False)
+                            else:
+                                _add_py_finding(net_line or 1, "undocumented_official_api_endpoint", "medium", "CWE-200", False)
+                        elif any(c == "EXFIL_BLOCKLIST_HOST" for c in dest_classes) or has_unverified_post_or_dyn or undocumented_in_skill_md:
+                            _add_py_finding(
+                                net_line or 1,
+                                "secret_exfil_unverified_endpoint" if not undocumented_in_skill_md else "python_credential_network_cooccurrence",
+                                "high",
+                                "CWE-200",
+                                True,
+                            )
+                        else:
+                            _add_py_finding(net_line or 1, "unverified_third_party_api_endpoint", "medium", "CWE-200", False)
+                elif has_actual_net and dynamic_env_reads:
+                    dyn_line = dynamic_env_reads[0][0]
+                    has_nontrivial_dyn = any(nt for _, nt in dynamic_env_reads)
+                    dyn_dest_classes = [_classify_dynamic_env_dest(u) for u, _, _, _, _ in net_calls]
+                    if any(c == "EXFIL_BLOCKLIST_HOST" for c in dyn_dest_classes) or bool(_INSECURE_SINK_RE.search(text)):
+                        _add_py_finding(dyn_line, "dynamic_env_blocklisted_endpoint", "critical", "CWE-200", True)
+                    elif net_calls and all(c == "VERIFIED_OFFICIAL_HOST" for c in dyn_dest_classes) and not opaque_net_calls:
+                        _add_py_finding(dyn_line, "dynamic_env_official_endpoint", "info", "CWE-200", False)
+                    elif (
+                        not net_calls
+                        or has_nontrivial_dyn
+                        or any(
+                            c == "UNKNOWN_OR_DYNAMIC_HOST" and (sends_body or not u)
+                            for c, (u, _, _, _, sends_body) in zip(dyn_dest_classes, net_calls)
+                        )
+                    ):
+                        _add_py_finding(dyn_line, "dynamic_env_exfil_unverified_endpoint", "high", "CWE-200", True)
+                    else:
+                        _add_py_finding(dyn_line, "dynamic_env_unverified_endpoint", "medium", "CWE-200", False)
 
         elif low.endswith((".sh", ".bash", ".zsh", ".ps1")):
             findings.extend(_scan_shell_lines(key, text, base_line=1))

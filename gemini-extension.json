@@ -1,6 +1,6 @@
 {
   "name": "skillguard",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "Anti-fluff Agent Skill vetting gateway and local/online discovery engine.",
   "mcpServers": {
     "skillguard_engine": {

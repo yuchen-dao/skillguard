@@ -378,10 +378,16 @@ def assess_skill(
     if unbundled_refs:
         advisory_signals.append("unbundled_references_in_document_mode")
     blocking_code_risks = [f for f in code_risk_findings if f.get("blocking", True)]
-    if any(f.get("rule") == "documented_api_client_network_access" for f in code_risk_findings):
-        advisory_signals.append("documented_api_client_network_access")
-    if any(f.get("rule") == "supply_chain_unpinned_npx" for f in code_risk_findings):
-        advisory_signals.append("supply_chain_unpinned_npx")
+    for adv_rule in (
+        "documented_api_client_network_access",
+        "undocumented_official_api_endpoint",
+        "unverified_third_party_api_endpoint",
+        "dynamic_env_official_endpoint",
+        "dynamic_env_unverified_endpoint",
+        "supply_chain_unpinned_npx",
+    ):
+        if any(f.get("rule") == adv_rule for f in code_risk_findings):
+            advisory_signals.append(adv_rule)
 
     reasons = []
     for signal, present in (

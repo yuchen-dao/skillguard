@@ -66,6 +66,27 @@ _GENERIC_TECH_FACETS = frozenset({
     "query", "api", "rest", "client", "server", "sdk", "config", "setup", "deploy",
     "deployment", "browser", "test", "tests", "testing", "payment", "payments",
     "billing", "webhook", "webhooks", "end",
+    "cluster", "clusters", "clustering", "analysis", "analytics", "model", "models",
+    "index", "agent", "agents", "graph",
+})
+_POLYSEMOUS_DOMAIN_GUARDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "cluster": (
+        frozenset({
+            "analysis", "clustering", "cell", "cells", "kmeans", "hierarchical", "pca", "umap",
+            "leiden", "louvain", "silhouette", "statistics", "statistical",
+            "unsupervised", "scrna", "rna-seq", "scanpy", "anndata", "scipy", "sklearn",
+        }),
+        frozenset({
+            "kubernetes", "k8s", "swarm", "pod", "pods", "helm", "nodes",
+            "orchestration", "devops", "docker", "kubectl", "autoscaling",
+        }),
+    ),
+}
+_AMBIGUOUS_ACTION_VERBS = frozenset({
+    "bake", "baking", "train", "training", "prune", "pruning", "brew", "brewing",
+    "fork", "kill", "flush", "mount", "pipe", "cook", "cooking", "paint",
+    "draw", "cast", "bind", "pack", "ship", "clean", "patch", "dump",
+    "hook", "plant", "seed", "cut", "split", "merge", "burn", "roast", "grill",
 })
 _LIGHT_STEM_PROTECTED = frozenset({
     "aws", "css", "k8s", "ios", "dns", "tls", "rls", "redis", "pandas", "keras",
@@ -148,6 +169,7 @@ def select_candidates(
     doc_lengths: list[int] = []
     literal_vocab_per_pkg: list[set[str]] = []
     literal_stems_per_pkg: list[set[str]] = []
+    lead_text_per_pkg: list[str] = []
     chunks_per_pkg: list[list[str]] = []
 
     for pkg in packages:
@@ -191,6 +213,7 @@ def select_candidates(
         doc_lengths.append(sum(tf.values()))
         literal_vocab_per_pkg.append(lit_set)
         literal_stems_per_pkg.append({_light_en_stem(t) for t in lit_set})
+        lead_text_per_pkg.append(f"{path_leaf} {purpose} {lead_desc} {headings}".casefold())
 
     n_docs = len(packages)
     avgdl = (sum(doc_lengths) / n_docs) if n_docs else 1.0
@@ -370,14 +393,33 @@ def select_candidates(
     concrete_salient_en = {t for t in raw_salient_en if t not in _GENERIC_CONTAINER_NOUNS}
     salient_en_terms = concrete_salient_en if concrete_salient_en else raw_salient_en
     primary_entity_anchors = {
-        t for t in salient_en_terms if t not in _GENERIC_TECH_FACETS
+        t for t in salient_en_terms
+        if t not in _GENERIC_TECH_FACETS and t not in _AMBIGUOUS_ACTION_VERBS
     }
     enforce_abstention_gate = bool(
         (enable_neural_bge and dense_scores and (len(content_en_tokens) >= 4 or len(content_zh_pairs) >= 3 or bool(primary_entity_anchors)))
         or (not dense_scores and (bool(salient_en_terms) or bool(primary_anchors) or bool(content_zh_pairs) or has_zh_chars))
         or (n_docs <= 15 and (primary_anchors or len(content_zh_pairs) >= 3 or has_zh_chars or bool(salient_en_terms)))
     )
-    anchor_list = [str(a).casefold() for a in (primary_anchors or ()) if str(a).strip()]
+    leaf_vocab_all: set[str] = set()
+    for p in packages:
+        lf = p["path"].rsplit("/", 1)[-1].rsplit("__", 1)[-1].casefold()
+        leaf_vocab_all.add(lf)
+        leaf_vocab_all.update(pt for pt in re.split(r"[-_]+", lf) if len(pt) >= 2)
+
+    def _tok_idf(tok: str) -> float:
+        n_df = df.get(tok, 0)
+        return math.log(1.0 + (n_docs - n_df + 0.5) / (n_df + 0.5)) if n_df > 0 else 0.0
+
+    raw_anchor_list = [str(a).casefold() for a in (primary_anchors or ()) if str(a).strip()]
+    anchor_list = sorted(
+        raw_anchor_list,
+        key=lambda a: (
+            a in _GENERIC_TECH_FACETS or a in _AMBIGUOUS_ACTION_VERBS or a in _GENERIC_CONTAINER_NOUNS or a in _GENERIC_META_TOKENS,
+            a not in leaf_vocab_all,
+            -_tok_idf(a),
+        ),
+    )
     lead_anchor = anchor_list[0] if anchor_list else ""
     lead_anchor_valid = bool(
         lead_anchor
@@ -391,9 +433,11 @@ def select_candidates(
     bridged_labels = [f"{zh}->[{','.join(en[:3])}]" for zh, en in cedict_pairs]
     candidates: list[dict] = []
 
-    def _tok_idf(tok: str) -> float:
-        n_df = df.get(tok, 0)
-        return math.log(1.0 + (n_docs - n_df + 0.5) / (n_df + 0.5)) if n_df > 0 else 0.0
+    oov_salient_terms = {
+        t for t in salient_en_terms
+        if df.get(t, 0) == 0 and stem_df.get(_light_en_stem(t), 0) == 0
+    }
+    non_verb_salient = {t for t in salient_en_terms if t not in _AMBIGUOUS_ACTION_VERBS and _light_en_stem(t) not in _AMBIGUOUS_ACTION_VERBS}
 
     def _matches_lead_anchor(lit_vocab: set[str]) -> bool:
         if not lead_anchor_valid:
@@ -482,22 +526,62 @@ def select_candidates(
                     or (_light_en_stem(t) in lit_stems)
                     or any(al in lit_set for al in DOMAIN_ALIASES.get(t, ()))
                 }
+                leaf_i = pkg["path"].rsplit("/", 1)[-1].rsplit("__", 1)[-1].casefold()
+                name_i = str(pkg["assessment"].get("name") or leaf_i).casefold()
+                exact_id_toks = {leaf_i, name_i} | set(re.split(r"[-_]+", leaf_i)) | set(re.split(r"[-_]+", name_i))
+                strong_entity_pass = bool(primary_entity_anchors & exact_id_toks) or any(
+                    _tok_idf(eh) >= 1.2 for eh in entity_hits if len(eh) >= 4
+                ) and not (len(oov_salient_terms) / max(1, len(salient_en_terms)) >= 0.5 and not (oov_salient_terms & lit_set))
+
+                if not strong_entity_pass:
+                    if primary_entity_anchors and not entity_hits and not dense_scores:
+                        continue
+                    # Guard 1: Isolated ambiguous action verb guard (object noun has 0 overlap)
+                    if non_verb_salient and sal_hits and all(
+                        t in _AMBIGUOUS_ACTION_VERBS or _light_en_stem(t) in _AMBIGUOUS_ACTION_VERBS
+                        for t in sal_hits
+                    ) and not (entity_hits & non_verb_salient):
+                        continue
+                    # Guard 2: High-OOV ratio veto when candidate has <= 1 distinct salient hit (prevents cross-domain polysemy accidents without breaking tail-section rescue)
+                    if (not dense_scores or d_cos < 0.65) and len(salient_en_terms) >= 2 and len(sal_hits) <= 1:
+                        if (len(oov_salient_terms) / len(salient_en_terms)) >= 0.5 and not (oov_salient_terms & lit_set):
+                            continue
                 if primary_entity_anchors and not entity_hits:
                     continue
-                if n_docs <= 15 and lead_anchor_valid and not _matches_lead_anchor(lit_set) and d_cos < 0.68:
+                if not primary_entity_anchors:
+                    q_lit_and_stems = set(literal_q_tokens) | {_light_en_stem(t) for t in literal_q_tokens}
+                    doc_lit_and_stems = lit_set | lit_stems
+                    poly_conflict = False
+                    for trigger_tok, (domain_a, domain_b) in _POLYSEMOUS_DOMAIN_GUARDS.items():
+                        if trigger_tok in q_lit_and_stems:
+                            qa = bool(q_lit_and_stems & domain_a)
+                            qb = bool(q_lit_and_stems & domain_b)
+                            da = len(doc_lit_and_stems & domain_a)
+                            db = len(doc_lit_and_stems & domain_b)
+                            if (qa and not qb and db > 0 and da == 0) or (qb and not qa and da > 0 and db == 0):
+                                poly_conflict = True
+                                break
+                    if poly_conflict:
+                        continue
+                if not strong_entity_pass and n_docs <= 15 and lead_anchor_valid and not _matches_lead_anchor(lit_set) and d_cos < 0.68:
                     continue
                 spec_en_hits = {t for t in (set(content_en_tokens) & lit_set) if t not in _GENERIC_META_TOKENS}
-                if dense_scores and d_cos < 0.56 and len(spec_en_hits) <= 1 and not (len(primary_entity_anchors) > 0 and entity_hits and len(sal_hits) >= len(salient_en_terms)):
+                if dense_scores and d_cos < 0.56 and len(spec_en_hits) <= 1 and not strong_entity_pass and not (len(primary_entity_anchors) > 0 and entity_hits and len(sal_hits) >= len(salient_en_terms)):
                     continue
-                if dense_scores and n_docs <= 15 and len(content_en_tokens) >= 5 and len(spec_en_hits) <= 2 and d_cos < 0.65:
+                if dense_scores and n_docs <= 15 and len(content_en_tokens) >= 5 and len(spec_en_hits) <= 2 and d_cos < 0.65 and not strong_entity_pass:
                     continue
                 if not dense_scores:
                     if salient_en_terms and not sal_hits:
                         continue
-                    if n_docs >= 20 and bm25_scores[i] < 1.65:
+                    if not strong_entity_pass and not primary_entity_anchors and len(salient_en_terms) >= 2:
+                        phrase_ok = bool(" ".join(raw_literal_tokens) in lead_text_per_pkg[i]) or len(sal_hits) >= 2
+                        if not phrase_ok:
+                            continue
+                    if n_docs >= 20 and bm25_scores[i] < 1.65 and not strong_entity_pass:
                         continue
-                    if n_docs < 20 and len(salient_en_terms) >= 3:
-                        if len(sal_hits) < 2 and not (lead_anchor_valid and _matches_lead_anchor(lit_set)):
+                    # Guard 3: Multi-term single-hit coverage guard (bypassed ONLY by strong_entity_pass or multi-hit)
+                    if len(salient_en_terms) >= 3 and len(sal_hits) < 2 and not strong_entity_pass:
+                        if not (lead_anchor_valid and lead_anchor not in _AMBIGUOUS_ACTION_VERBS and _matches_lead_anchor(lit_set) and not oov_salient_terms):
                             continue
 
         b_rank = bm25_ranks.get(i)
@@ -723,15 +807,33 @@ def select_candidates(
 
     shortlist: list[dict] = []
     cluster_rep: dict[str, dict] = {}
+    repo_shortlist_counts: Counter[str] = Counter()
+    max_per_repo = 1 if not primary_entity_anchors else 2
+
+    def _repo_bucket(pkg_path: str) -> str:
+        if "/" in pkg_path:
+            parts = pkg_path.split("/")
+            return "/".join(parts[:2]) if len(parts) >= 2 else parts[0]
+        if pkg_path.count("__") >= 2:
+            parts = pkg_path.split("__")
+            return f"{parts[0]}__{parts[1]}"
+        return ""
+
     for cand in candidates:
         if cand["review_reasons"] or cand["quality_tier"] == "D":
             continue
         cid = cand["duplicate_cluster_id"]
         if cid in cluster_rep:
             cluster_rep[cid]["collapsed_duplicates"].append(cand["path"])
-        elif len(shortlist) < limit:
+            continue
+        rbucket = _repo_bucket(cand["path"])
+        if rbucket and repo_shortlist_counts[rbucket] >= max_per_repo:
+            continue
+        if len(shortlist) < limit:
             cluster_rep[cid] = cand
             shortlist.append(cand)
+            if rbucket:
+                repo_shortlist_counts[rbucket] += 1
 
     review_list = [c for c in candidates if c["review_reasons"] or c["quality_tier"] == "D"][:limit]
 

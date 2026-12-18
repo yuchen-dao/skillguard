@@ -19,6 +19,8 @@ _ACTIONABLE_HEADING_RE = re.compile(
     r"usage|command|cli|workflow|step|quick|example|verif|test|troubleshoot|error|pitfall|limit|config|script|choose|model|flag|option|api|endpoint|用法|步骤|命令|示例|验收|排错|限制|参数",
     re.I,
 )
+MIN_SLICE_INPUT_TOKENS = 250
+MIN_NET_TOKENS_SAVED = 15
 _FLUFF_HEADING_RE = re.compile(r"overview|background|philosophy|history|about|introduction|why\s+", re.I)
 _SKELETON_HEADING_RE = re.compile(
     r"^(?:overview|about|prerequisites?|requirements?|constraints?|limitations?|security|caution|warnings?|简介|前置|安全|限制)\b",
@@ -638,6 +640,8 @@ def build_token_efficient_brief(
     if tier == "D" or assessment.get("review_reasons"):
         return {
             "allowed": False,
+            "sliced": False,
+            "skip_reason": "blocked_d_tier",
             "quality_tier": "D",
             "sub_tier": "D_blocked",
             "substance_score": qg.get("substance_score", 0),
@@ -654,6 +658,8 @@ def build_token_efficient_brief(
 
     md_file = target if target.is_file() else (target / "SKILL.md")
     raw_doc = md_file.read_text("utf-8-sig", errors="replace") if md_file.is_file() else ""
+    raw_doc_tokens = estimate_tokens(raw_doc)
+    effective_full_tokens = max(full_tokens, raw_doc_tokens)
     sections = parse_markdown_sections(raw_doc)
 
     pp = assessment.get("purpose_profile") or {}
@@ -661,6 +667,36 @@ def build_token_efficient_brief(
     canonical_id = skill_id or name
     purpose = (assessment.get("declared_tags") or {}).get("purpose") or ""
     hier = pp.get("hierarchy_path") or pp.get("resolved_functional") or "general"
+
+    verified_scripts: list[str] = []
+    verified_refs: list[str] = []
+    if target.is_dir():
+        for rel in sorted(assessment.get("file_hashes", {})):
+            if rel.lower().endswith((".py", ".sh", ".bash", ".ps1")):
+                verified_scripts.append(str((target / rel).resolve()))
+            elif rel.startswith(("references/", "rules/", "templates/", "examples/")) and rel != "SKILL.md":
+                verified_refs.append(str((target / rel).resolve()))
+
+    if raw_doc and raw_doc_tokens <= MIN_SLICE_INPUT_TOKENS:
+        tokens_saved = max(0, effective_full_tokens - raw_doc_tokens)
+        savings_pct = round((tokens_saved / effective_full_tokens) * 100.0, 1) if effective_full_tokens > 0 else 0.0
+        return {
+            "allowed": True,
+            "sliced": False,
+            "skip_reason": "below_min_slice_threshold",
+            "quality_tier": tier,
+            "sub_tier": sub_tier,
+            "substance_score": qg.get("substance_score", 0),
+            "hierarchy_path": hier,
+            "brief_markdown": raw_doc,
+            "full_package_tokens": effective_full_tokens,
+            "injected_tokens": raw_doc_tokens,
+            "tokens_saved": tokens_saved,
+            "savings_pct": savings_pct,
+            "verified_scripts": verified_scripts,
+            "verified_references": verified_refs,
+            "omitted_sections": [],
+        }
 
     header_lines = [
         f"# Vetted Skill Brief: `{name}` [{tier} | {sub_tier} | {qg.get('substance_score', 0)}/100]",
@@ -671,15 +707,6 @@ def build_token_efficient_brief(
     if assessment.get("spec_warnings"):
         warns = sorted({w["rule"] for w in assessment["spec_warnings"]})
         header_lines.append(f"- **Caution (Yellow Warnings)**: {', '.join(warns)}")
-
-    verified_scripts: list[str] = []
-    verified_refs: list[str] = []
-    if target.is_dir():
-        for rel in sorted(assessment.get("file_hashes", {})):
-            if rel.lower().endswith((".py", ".sh", ".bash", ".ps1")):
-                verified_scripts.append(str((target / rel).resolve()))
-            elif rel.startswith(("references/", "rules/", "templates/", "examples/")) and rel != "SKILL.md":
-                verified_refs.append(str((target / rel).resolve()))
 
     footer_lines: list[str] = []
     if verified_scripts or verified_refs:
@@ -694,23 +721,45 @@ def build_token_efficient_brief(
     fixed_tokens = estimate_tokens(header_text) + estimate_tokens(footer_text)
     total_body_tokens = sum(s.est_tokens for s in sections)
 
-    # Short-document fast pass: return all SKILL.md sections verbatim when comfortably within budget
+    # Short-document fast pass: return raw_doc when net savings floor cannot be achieved
     if fixed_tokens + total_body_tokens <= int(token_budget):
         brief_parts = [header_text, *[s.body for s in sections]]
         if footer_text:
             brief_parts.append(footer_text)
         brief_md = "\n\n".join(part for part in brief_parts if part.strip())
         injected_tokens = estimate_tokens(brief_md)
-        tokens_saved = max(0, full_tokens - injected_tokens)
-        savings_pct = round((tokens_saved / full_tokens) * 100.0, 1) if full_tokens > 0 else 0.0
+        if raw_doc and (injected_tokens >= raw_doc_tokens or (raw_doc_tokens - injected_tokens) < MIN_NET_TOKENS_SAVED):
+            tokens_saved = max(0, effective_full_tokens - raw_doc_tokens)
+            savings_pct = round((tokens_saved / effective_full_tokens) * 100.0, 1) if effective_full_tokens > 0 else 0.0
+            return {
+                "allowed": True,
+                "sliced": False,
+                "skip_reason": "no_net_token_saving",
+                "quality_tier": tier,
+                "sub_tier": sub_tier,
+                "substance_score": qg.get("substance_score", 0),
+                "hierarchy_path": hier,
+                "brief_markdown": raw_doc,
+                "full_package_tokens": effective_full_tokens,
+                "injected_tokens": raw_doc_tokens,
+                "tokens_saved": tokens_saved,
+                "savings_pct": savings_pct,
+                "verified_scripts": verified_scripts,
+                "verified_references": verified_refs,
+                "omitted_sections": [],
+            }
+        tokens_saved = max(0, effective_full_tokens - injected_tokens)
+        savings_pct = round((tokens_saved / effective_full_tokens) * 100.0, 1) if effective_full_tokens > 0 else 0.0
         return {
             "allowed": True,
+            "sliced": True,
+            "skip_reason": None,
             "quality_tier": tier,
             "sub_tier": sub_tier,
             "substance_score": qg.get("substance_score", 0),
             "hierarchy_path": hier,
             "brief_markdown": brief_md,
-            "full_package_tokens": full_tokens,
+            "full_package_tokens": effective_full_tokens,
             "injected_tokens": injected_tokens,
             "tokens_saved": tokens_saved,
             "savings_pct": savings_pct,
@@ -803,17 +852,43 @@ def build_token_efficient_brief(
 
     brief_md = "\n\n".join(part for part in brief_parts if part.strip())
     injected_tokens = estimate_tokens(brief_md)
-    tokens_saved = max(0, full_tokens - injected_tokens)
-    savings_pct = round((tokens_saved / full_tokens) * 100.0, 1) if full_tokens > 0 else 0.0
+    if raw_doc and (
+        injected_tokens >= effective_full_tokens
+        or (not verified_refs and (injected_tokens >= raw_doc_tokens or (raw_doc_tokens - injected_tokens) < MIN_NET_TOKENS_SAVED))
+    ):
+        tokens_saved = max(0, effective_full_tokens - raw_doc_tokens)
+        savings_pct = round((tokens_saved / effective_full_tokens) * 100.0, 1) if effective_full_tokens > 0 else 0.0
+        return {
+            "allowed": True,
+            "sliced": False,
+            "skip_reason": "no_net_token_saving",
+            "quality_tier": tier,
+            "sub_tier": sub_tier,
+            "substance_score": qg.get("substance_score", 0),
+            "hierarchy_path": hier,
+            "brief_markdown": raw_doc,
+            "full_package_tokens": effective_full_tokens,
+            "injected_tokens": raw_doc_tokens,
+            "tokens_saved": tokens_saved,
+            "savings_pct": savings_pct,
+            "verified_scripts": verified_scripts,
+            "verified_references": verified_refs,
+            "omitted_sections": [],
+        }
+
+    tokens_saved = max(0, effective_full_tokens - injected_tokens)
+    savings_pct = round((tokens_saved / effective_full_tokens) * 100.0, 1) if effective_full_tokens > 0 else 0.0
 
     return {
         "allowed": True,
+        "sliced": True,
+        "skip_reason": None,
         "quality_tier": tier,
         "sub_tier": sub_tier,
         "substance_score": qg.get("substance_score", 0),
         "hierarchy_path": hier,
         "brief_markdown": brief_md,
-        "full_package_tokens": full_tokens,
+        "full_package_tokens": effective_full_tokens,
         "injected_tokens": injected_tokens,
         "tokens_saved": tokens_saved,
         "savings_pct": savings_pct,

@@ -5,7 +5,11 @@ from __future__ import annotations
 from importlib.resources import files
 import os
 from pathlib import Path
+import shutil
+import stat
+import sys
 import tempfile
+import time
 
 _BUNDLED_ROOT = "_assets"
 
@@ -89,17 +93,67 @@ def _dir_size_and_entries(root: Path) -> tuple[int, list[tuple[float, int, Path]
     return total, entries
 
 
-def get_cache_usage_bytes(cache_root: Path | None = None) -> int:
-    root = cache_root or get_cache_dir()
+def get_cache_layout(cache_root: Path | None = None) -> dict[str, Path]:
+    """Resolve the single source of truth for cache root & subdirs (respecting SKILLGUARD_HOME)."""
+    if cache_root is not None:
+        root = Path(cache_root).expanduser()
+    elif os.environ.get("SKILLGUARD_HOME", "").strip():
+        root = Path(os.environ["SKILLGUARD_HOME"].strip()).expanduser()
+    else:
+        root = Path.home() / ".skillguard"
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        root = get_cache_dir()
+    return {
+        "root": root,
+        "http_cache": root / "http_cache",
+        "git_cache": root / "git_cache",
+        "quarantine": root / "quarantine",
+    }
+
+
+def _rmtree_readonly_safe(path: Path) -> None:
+    def _on_err(func, p, _exc_info) -> None:
+        try:
+            os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+            func(p)
+        except OSError:
+            pass
+
+    if sys.version_info >= (3, 12):
+        def _on_exc(func, p, _exc) -> None:
+            _on_err(func, p, None)
+        shutil.rmtree(path, onexc=_on_exc)
+    else:
+        shutil.rmtree(path, onerror=_on_err)
+
+
+def get_cache_breakdown_bytes(cache_root: Path | None = None) -> dict[str, int]:
+    """Return byte breakdown across http_cache, git_cache, and quarantine under one consistent root."""
+    layout = get_cache_layout(cache_root)
+    breakdown: dict[str, int] = {}
     total = 0
     for sub in ("http_cache", "git_cache", "quarantine"):
-        sz, _ = _dir_size_and_entries(root / sub)
+        sz, _ = _dir_size_and_entries(layout[sub])
+        breakdown[sub] = sz
         total += sz
-    return total
+    breakdown["total"] = total
+    return breakdown
 
 
-def enforce_cache_quota(cache_root: Path, *, max_mb: float | None = None) -> dict[str, int]:
-    """Prune orphan .tmp files and LRU-evict oldest cache entries down to 80% watermark when over max_mb."""
+def get_cache_usage_bytes(cache_root: Path | None = None) -> int:
+    return get_cache_breakdown_bytes(cache_root)["total"]
+
+
+def enforce_cache_quota(
+    cache_root: Path,
+    *,
+    max_mb: float | None = None,
+    exclude_paths: set[Path] | None = None,
+    quarantine_grace_seconds: float = 60.0,
+) -> dict[str, int]:
+    """Prune orphan .tmp files and LRU-evict oldest cache entries (including quarantine) down to 80% watermark."""
     if max_mb is None:
         try:
             max_mb = float(os.environ.get("SKILLGUARD_MAX_CACHE_MB", "50"))
@@ -109,9 +163,12 @@ def enforce_cache_quota(cache_root: Path, *, max_mb: float | None = None) -> dic
     low_watermark = int(max_bytes * 0.8)
     removed_files = 0
     freed_bytes = 0
+    layout = get_cache_layout(cache_root)
+    protected = {p.resolve() for p in (exclude_paths or ())}
+    now = time.time()
 
-    for sub in ("http_cache", "git_cache"):
-        sub_dir = cache_root / sub
+    for sub in ("http_cache", "git_cache", "quarantine"):
+        sub_dir = layout[sub]
         if not sub_dir.is_dir():
             continue
         for tmp_f in list(sub_dir.rglob("*.tmp")) + list(sub_dir.rglob("*.partial")):
@@ -123,24 +180,32 @@ def enforce_cache_quota(cache_root: Path, *, max_mb: float | None = None) -> dic
                 except OSError:
                     pass
 
-    all_entries: list[tuple[float, int, Path]] = []
+    all_entries: list[tuple[float, int, Path, str]] = []
     total_bytes = 0
-    for sub in ("http_cache", "git_cache"):
-        sz, entries = _dir_size_and_entries(cache_root / sub)
+    for sub in ("http_cache", "git_cache", "quarantine"):
+        sz, entries = _dir_size_and_entries(layout[sub])
         total_bytes += sz
-        all_entries.extend(entries)
+        for mtime, entry_sz, target in entries:
+            all_entries.append((mtime, entry_sz, target, sub))
 
     if total_bytes > max_bytes:
-        import shutil
-
         all_entries.sort(key=lambda item: item[0])  # oldest mtime first (LRU)
-        for _, sz, target in all_entries:
+        for mtime, sz, target, sub in all_entries:
             if total_bytes <= low_watermark:
                 break
             try:
+                res_target = target.resolve()
+                if any(res_target == prot or prot.is_relative_to(res_target) or res_target.is_relative_to(prot) for prot in protected):
+                    continue
+                if sub == "quarantine" and quarantine_grace_seconds > 0 and (now - mtime) < quarantine_grace_seconds:
+                    continue
                 if target.is_dir():
-                    shutil.rmtree(target, ignore_errors=True)
+                    _rmtree_readonly_safe(target)
                 elif target.is_file():
+                    try:
+                        os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+                    except OSError:
+                        pass
                     target.unlink(missing_ok=True)
                 total_bytes = max(0, total_bytes - sz)
                 freed_bytes += sz

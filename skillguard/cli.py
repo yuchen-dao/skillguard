@@ -14,7 +14,7 @@ from .engine import ProgressiveEvaluationPipeline, assess_skill, VENDOR_RULES_DI
 from .library_manager import SkillLibraryManager
 from .mcp_server import SkillGuardMCPServer, main as mcp_main
 from .online_discovery import default_public_index_path
-from .paths import get_cache_dir, get_cache_usage_bytes, resolve_asset_path
+from .paths import get_cache_breakdown_bytes, get_cache_layout, resolve_asset_path
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -86,16 +86,45 @@ def main(argv: list[str] | None = None) -> int:
     p_init.add_argument("--dry-run", action="store_true", help="Preview changes and unified diffs without writing files.")
     p_init.add_argument("--uninstall", action="store_true", help="Remove only SkillGuard entries and managed rule blocks.")
     p_init.add_argument("--force", action="store_true", help="Allow overwriting unmanaged standalone rule files.")
+    p_init.add_argument(
+        "--unpinned",
+        action="store_true",
+        help="Write floating `uvx skillguard-mcp` instead of pinning to the current package version.",
+    )
+    p_init.add_argument(
+        "--pin-version",
+        type=str,
+        default=None,
+        help="Pin `uvx --from skillguard-mcp==VERSION` to an explicit release version (default: installed version).",
+    )
 
     args = parser.parse_args(argv)
 
     if args.command == "inspect":
         target_p = Path(args.target)
-        if target_p.exists():
-            rep = assess_skill(target_p, enable_semantic_views=True)
-            out = {"source_type": "local", "target": str(target_p.resolve()), "assessment": rep}
-        else:
-            out = SkillLibraryManager().inspect_target(args.target)
+        try:
+            if target_p.exists():
+                rep = assess_skill(target_p, enable_semantic_views=True)
+                out = {"source_type": "local", "target": str(target_p.resolve()), "assessment": rep}
+            else:
+                out = SkillLibraryManager().inspect_target(args.target)
+        except (FileNotFoundError, IsADirectoryError, ValueError, OSError) as exc:
+            if args.json:
+                print(
+                    json.dumps(
+                        {
+                            "ok": False,
+                            "error_type": type(exc).__name__,
+                            "message": str(exc),
+                            "target": args.target,
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                )
+            else:
+                print(f"[ERR] {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 2
         if args.json or out["source_type"] == "github":
             print(json.dumps(out, ensure_ascii=False, indent=2))
         else:
@@ -142,6 +171,11 @@ def main(argv: list[str] | None = None) -> int:
         return mcp_main()
 
     if args.command == "init":
+        if args.unpinned and not args.uninstall:
+            print(
+                "[WARN] --unpinned uses floating `uvx skillguard-mcp` (auto-updates on future releases).",
+                file=sys.stderr,
+            )
         try:
             ops = plan_init(
                 args.client,
@@ -151,6 +185,8 @@ def main(argv: list[str] | None = None) -> int:
                 with_hook=args.with_hook,
                 uninstall=args.uninstall,
                 force=args.force,
+                pinned=not args.unpinned,
+                pin_version=args.pin_version,
             )
         except ValueError as exc:
             print(f"[ERR] {exc}", file=sys.stderr)
@@ -166,8 +202,14 @@ def main(argv: list[str] | None = None) -> int:
             rules_path = resolve_asset_path("rules/AGENTS.md")
         except FileNotFoundError:
             rules_path = None
-        cache_dir = get_cache_dir()
-        usage_mb = round(get_cache_usage_bytes(Path.home() / ".skillguard") / (1024 * 1024), 2)
+        layout = get_cache_layout()
+        cache_dir = layout["root"]
+        breakdown = get_cache_breakdown_bytes(cache_dir)
+        usage_mb = round(breakdown["total"] / (1024 * 1024), 2)
+        breakdown_mb = {
+            k: round(breakdown[k] / (1024 * 1024), 2)
+            for k in ("http_cache", "git_cache", "quarantine")
+        }
         try:
             quota_mb = float(os.environ.get("SKILLGUARD_MAX_CACHE_MB", "50"))
         except ValueError:
@@ -181,6 +223,33 @@ def main(argv: list[str] | None = None) -> int:
                     snap_generated_at = json.load(fh).get("generated_at_utc")
             except (OSError, ValueError):
                 snap_generated_at = None
+        pin_status: dict[str, str] = {}
+        cwd_p = Path.cwd()
+        home_p = Path.home()
+        for label, cfg_p in (
+            ("claude_project", cwd_p / ".mcp.json"),
+            ("cursor_project", cwd_p / ".cursor" / "mcp.json"),
+            ("gemini_project", cwd_p / ".gemini" / "settings.json"),
+            ("antigravity_user", home_p / ".gemini" / "antigravity" / "mcp_config.json"),
+        ):
+            if cfg_p.is_file():
+                try:
+                    raw_cfg = json.loads(cfg_p.read_text(encoding="utf-8-sig"))
+                    sg = (raw_cfg.get("mcpServers") or {}).get("skillguard")
+                    if isinstance(sg, dict):
+                        sg_args = sg.get("args") or []
+                        pinned_arg = next((str(a) for a in sg_args if str(a).startswith("skillguard-mcp==")), None)
+                        if pinned_arg:
+                            pin_ver = pinned_arg.split("==", 1)[1]
+                            pin_status[label] = (
+                                f"pinned ({pin_ver})"
+                                if pin_ver == __version__
+                                else f"pinned_outdated ({pin_ver} vs {__version__}; re-run `skillguard init`)"
+                            )
+                        else:
+                            pin_status[label] = "unpinned (re-run `skillguard init` to pin)"
+                except (OSError, ValueError, TypeError):
+                    pass
         diag = {
             "version": __version__,
             "python": sys.version.split()[0],
@@ -192,7 +261,9 @@ def main(argv: list[str] | None = None) -> int:
             "rules_asset_path": str(rules_path) if rules_path else None,
             "cache_dir": str(cache_dir),
             "cache_usage_mb": usage_mb,
+            "cache_breakdown_mb": breakdown_mb,
             "cache_quota_mb": quota_mb,
+            "init_pin_status": pin_status,
             "github_token_configured": bool(os.environ.get("SKILLGUARD_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")),
         }
         print(json.dumps(diag, ensure_ascii=False, indent=2))

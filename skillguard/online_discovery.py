@@ -31,7 +31,7 @@ from .engine import assess_skill
 from .http_client import DiskHTTPCache
 from .llm_refiner import refine_search_queries
 from .paths import enforce_cache_quota
-from .retriever import select_candidates
+from .retriever import _light_en_stem, select_candidates
 
 DEFAULT_SKILL_HUBS: tuple[str, ...] = (
     "anthropics/skills",
@@ -66,6 +66,7 @@ _GENERIC_TECH_TERMS = frozenset({
     "check", "test", "tests", "browser", "dev", "ops", "infra", "config", "setup", "guide", "end-to-end", "end",
     "auth", "authentication", "authorization", "login", "oauth", "jwt", "token", "security",
     "row", "level", "billing", "payment", "payments", "metric", "metrics", "analytics",
+    "cluster", "clusters", "clustering", "cell", "cells", "analysis", "async", "backend", "frontend", "fullstack",
 })
 _SECONDARY_FRAMEWORK_TERMS = frozenset({
     "react", "python", "typescript", "javascript", "node", "nodejs", "js", "ts", "yaml", "json", "sql", "postgres", "postgresql",
@@ -240,20 +241,24 @@ def _is_strong_snapshot_match(
     primary_anchors: list[str],
     query_tokens: set[str],
 ) -> bool:
-    """Return True only if snapshot hit cleanly covers primary anchor and isn't an umbrella/foreign-platform container."""
+    """Return True only if snapshot hit cleanly covers a primary anchor and isn't an umbrella/foreign-platform container."""
     if not primary_anchors:
         return False
     anchor = primary_anchors[0].casefold()
-    leaf = str(cand.get("leaf") or cand.get("name") or "").casefold()
+    raw_path = str(cand.get("path") or "")
+    path_leaf = PurePosixPath(raw_path).parent.name if raw_path.endswith("/SKILL.md") else ""
+    leaf = str(cand.get("leaf") or cand.get("name") or path_leaf or "").casefold()
     leaf_tokens = set(_split_subtokens(leaf))
     meta_tokens = set(_split_subtokens(
-        f"{cand.get('name', '')} {cand.get('description', '')} {cand.get('headings', '')}"
+        f"{cand.get('name', '')} {leaf} {cand.get('description', '')} {cand.get('headings', '')}"
     ))
 
-    if anchor in leaf_tokens or anchor in leaf:
-        return True
+    for a in primary_anchors:
+        al = a.casefold()
+        if al in leaf_tokens or (len(al) >= 4 and al in leaf):
+            return True
 
-    matched_prim = meta_tokens & set(primary_anchors)
+    matched_prim = meta_tokens & {a.casefold() for a in primary_anchors}
     if anchor not in meta_tokens and len(matched_prim) < min(2, len(primary_anchors)):
         return False
 
@@ -1110,6 +1115,24 @@ class OnlineSkillSearcher:
         # 1. Instant local snapshot search across indexed open-source hubs (0 GitHub API calls!)
         snapshot = self._load_public_index()
         snapshot_hubs: set[str] = set()
+        if snapshot is not None and primary_anchors:
+            snap_exact_leaves: set[str] = set()
+            snap_df: Counter[str] = Counter()
+            for e in snapshot.get("skills") or []:
+                lf = (PurePosixPath(str(e.get("prefix") or "")).name or str(e.get("name") or "")).casefold()
+                if lf:
+                    snap_exact_leaves.add(lf)
+                    snap_exact_leaves.update(pt for pt in _split_subtokens(lf) if len(pt) >= 3)
+                body_tok = set(_split_subtokens(f"{e.get('name', '')} {lf} {e.get('description', '')}"))
+                for bt in body_tok:
+                    snap_df[bt] += 1
+            primary_anchors = sorted(
+                primary_anchors,
+                key=lambda a: (
+                    a.casefold() not in snap_exact_leaves,
+                    snap_df.get(a.casefold(), 10**6),
+                ),
+            )
         if snapshot is not None:
             snapshot_hubs = {str(h) for h in snapshot.get("hubs", ())}
             snap_hits = self._search_public_index(
@@ -1583,7 +1606,8 @@ class OnlineSkillSearcher:
         def _prune_cache_if_needed() -> None:
             if not self._custom_http:
                 try:
-                    enforce_cache_quota(self.quarantine_dir.parent)
+                    active_paths = {Path(p["abs_path"]) for p in downloaded_pkgs if p.get("abs_path")}
+                    enforce_cache_quota(self.quarantine_dir.parent, exclude_paths=active_paths)
                 except Exception:
                     pass
 
@@ -1655,6 +1679,41 @@ class OnlineSkillSearcher:
                 c["source_url"] = meta.get("source_url")
                 c["assessment"] = meta.get("assessment")
 
+        post_veto_reason: str | None = None
+        if primary_anchors and ranked["shortlist"]:
+            filtered_shortlist: list[dict] = []
+            for c in ranked["shortlist"]:
+                assess = c.get("assessment") or {}
+                ctx_p = assess.get("context_profile") or {}
+                hay_text = " ".join([
+                    str(c.get("path", "")),
+                    str(c.get("source_url", "")),
+                    str(assess.get("name", "")),
+                    str((assess.get("declared_tags") or {}).get("purpose", "")),
+                    " ".join(ctx_p.get("headings") or []),
+                    " ".join((ctx_p.get("doc_chunks") or [])[:4]),
+                ])
+                cand_toks = set(_split_subtokens(hay_text))
+                cand_stems = {_light_en_stem(t) for t in cand_toks}
+                matched_anchors: list[str] = []
+                for anc in primary_anchors:
+                    al = anc.casefold()
+                    if len(al) <= 3:
+                        if al in cand_toks:
+                            matched_anchors.append(al)
+                    else:
+                        if al in cand_toks or _light_en_stem(al) in cand_stems:
+                            matched_anchors.append(al)
+                long_anchors = [a.casefold() for a in primary_anchors if len(a) > 3]
+                if matched_anchors and not (long_anchors and all(len(m) <= 3 for m in matched_anchors)):
+                    filtered_shortlist.append(c)
+            if not filtered_shortlist:
+                ranked["shortlist"] = []
+                ranked["abstained"] = True
+                post_veto_reason = "online_candidates_missed_primary_entity"
+            else:
+                ranked["shortlist"] = filtered_shortlist
+
         res_payload = {
             "queries_used": queries,
             "used_llm_refiner": refinement["used_llm"],
@@ -1664,6 +1723,8 @@ class OnlineSkillSearcher:
             "quarantined_blocked": ranked["review"],
             "errors": errors,
         }
+        if post_veto_reason:
+            res_payload["abstention_reason"] = post_veto_reason
         if self._last_rate_limit_notice:
             res_payload["rate_limit_notice"] = self._last_rate_limit_notice
         _prune_cache_if_needed()

@@ -13,6 +13,7 @@ try:
 except ImportError:  # pragma: no cover
     tomllib = None  # type: ignore[assignment]
 
+from skillguard import __version__
 from skillguard.cli import main as cli_main
 from skillguard.client_init import apply_ops, plan_init
 
@@ -35,7 +36,7 @@ class TestCliInit(unittest.TestCase):
                     data = json.loads((proj / rel).read_text("utf-8"))
                     self.assertEqual(data["mcpServers"]["skillguard"]["command"], "uvx")
                 ag_data = json.loads((home / ".gemini" / "antigravity" / "mcp_config.json").read_text("utf-8"))
-                self.assertEqual(ag_data["mcpServers"]["skillguard"]["args"], ["skillguard-mcp"])
+                self.assertEqual(ag_data["mcpServers"]["skillguard"]["args"], ["--from", f"skillguard-mcp=={__version__}", "skillguard-mcp"])
 
                 # Codex TOML
                 codex_toml = (proj / ".codex" / "config.toml").read_text("utf-8")
