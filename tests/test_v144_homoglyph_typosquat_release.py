@@ -984,7 +984,9 @@ class HomoglyphTyposquatReleaseV144Tests(unittest.TestCase):
             (bge_dir / "model.safetensors").write_bytes(b"x")
             (bge_dir / "vocab.txt").write_text("a\n", encoding="utf-8")
             with mock.patch.dict("os.environ", {"SKILLGUARD_HOME": str(alt), "SKILLGUARD_MODEL_DIR": ""}):
-                self.assertEqual(neural_bge.resolve_bge_dir(), bge_dir)
+                actual_bge = neural_bge.resolve_bge_dir()
+                self.assertIsNotNone(actual_bge)
+                self.assertEqual(actual_bge.resolve(), bge_dir.resolve())
 
     def test_t47_n11_mcp_malformed_and_negative_content_length_safe(self):
         import subprocess
@@ -1104,13 +1106,17 @@ class HomoglyphTyposquatReleaseV144Tests(unittest.TestCase):
             alt = Path(tmp) / "alt_sg"
             fake_home = Path(tmp) / "fake_home"
             with mock.patch.dict("os.environ", {"SKILLGUARD_HOME": str(alt), "SKILLGUARD_MODEL_DIR": "", "USERPROFILE": str(fake_home), "HOME": str(fake_home)}):
+                cedict_path = bilingual_dict.resolve_cedict_path()
+                self.assertIsNotNone(cedict_path)
                 self.assertEqual(
-                    bilingual_dict.resolve_cedict_path(),
-                    alt / "models" / "cedict_1_0_ts_utf-8_mdbg.txt.gz",
+                    cedict_path.resolve(),
+                    (alt / "models" / "cedict_1_0_ts_utf-8_mdbg.txt.gz").resolve(),
                 )
+                e5_dir = neural_bge.resolve_multilingual_dir()
+                self.assertIsNotNone(e5_dir)
                 self.assertEqual(
-                    neural_bge.resolve_multilingual_dir(),
-                    alt / "models" / "multilingual-e5-small",
+                    e5_dir.resolve(),
+                    (alt / "models" / "multilingual-e5-small").resolve(),
                 )
 
     def test_t54_res2_verify_sandbox_external_basename_does_not_mutate_ledger(self):
