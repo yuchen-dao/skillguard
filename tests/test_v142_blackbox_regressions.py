@@ -172,9 +172,19 @@ class BlackBoxV142RegressionTests(unittest.TestCase):
             self.assertTrue((dest / "scripts/run.py").is_file())
             self.assertTrue((dest / "references/valid_ref.md").is_file())
             self.assertFalse((dest / "references/missing1.md").exists())
-            prov = json.loads((dest / ".skillguard_provenance.json").read_text(encoding="utf-8"))
-            self.assertTrue(prov["partial_fetch"])
-            self.assertEqual(sorted(prov["skipped_files"]), ["references/missing1.md", "references/missing2.md"])
+            self.assertFalse((dest / ".skillguard_provenance.json").exists())
+            from skillguard.integrity import build_package_manifest, get_unverified_display_metadata, get_verified_provenance
+
+            disp = get_unverified_display_metadata(root / "state", "quarantine", dest.name)
+            self.assertIsNotNone(disp)
+            assert disp is not None
+            self.assertNotIn("source_owner", disp)
+            self.assertTrue(disp["partial_fetch"])
+            self.assertEqual(sorted(disp["skipped_files"]), ["references/missing1.md", "references/missing2.md"])
+            man_sha = build_package_manifest(dest)["manifest_sha256"]
+            prov = get_verified_provenance(root / "state", "quarantine", dest.name, current_manifest_sha256=man_sha)
+            self.assertIsNotNone(prov)
+            self.assertIsNone(get_verified_provenance(root / "state", "quarantine", dest.name, current_manifest_sha256=""))
 
     def test_t2_2_raw_aborts_cleanly_when_skill_md_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -196,15 +206,17 @@ class BlackBoxV142RegressionTests(unittest.TestCase):
             )
             dest = searcher._download_skill_folder("demo", "repo", "main", "skills/broken", tree)
             self.assertIsNone(dest)
-            expected_slug_dir = root / "quarantine" / "demo__repo__broken"
-            self.assertFalse(expected_slug_dir.exists())
+            self.assertFalse(list((root / "quarantine").glob("demo__repo__broken__*")))
+            self.assertFalse((root / "quarantine" / "demo__repo__broken").exists())
 
     def test_t2_3_rebuilt_snapshot_contains_fresh_scientific_skills(self):
         snap_path = PLUGIN_ROOT / "data" / "public_skill_index.json.gz"
         self.assertTrue(snap_path.is_file())
         with gzip.open(snap_path, "rt", encoding="utf-8") as fh:
             data = json.load(fh)
-        self.assertTrue(str(data.get("generated_at_utc", "")).startswith("2026-12-16"))
+        gen_utc = str(data.get("generated_at_utc", ""))
+        self.assertRegex(gen_utc, r"^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertGreaterEqual(gen_utc, "2026-12-16")
         by_name = {str(s.get("name", "")).casefold(): s for s in data.get("skills", [])}
         for pkg in ("scanpy", "anndata", "rdkit"):
             self.assertIn(pkg, by_name, f"Expected {pkg} in rebuilt snapshot")

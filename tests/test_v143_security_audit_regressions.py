@@ -139,7 +139,7 @@ class SecurityAuditV143Tests(unittest.TestCase):
                     )
                 },
             )
-            rep = assess_skill(sdir, package_path="zotero-official-client")
+            rep = assess_skill(sdir, package_path="zotero-official-client", verified_source_owner="zotero")
             self.assertIn(rep["quality_tier"], ("A", "B"), f"Legitimate Zotero client misgraded: {rep}")
             self.assertNotIn("code_risk_detected", rep.get("review_reasons", []))
             self.assertIn("documented_api_client_network_access", rep.get("advisory_signals", []))
@@ -288,14 +288,24 @@ class SecurityAuditV143Tests(unittest.TestCase):
             rep = assess_skill(sdir, package_path="docker-ok-skill")
             captured_cmds: list[list[str]] = []
 
-            def fake_subproc_run(exec_cmd, **_kwargs):
-                captured_cmds.append(list(exec_cmd))
-                return subprocess.CompletedProcess(exec_cmd, 0, stdout="ok", stderr="")
+            class _FakeProc:
+                def __init__(self, exec_cmd, **_kwargs):
+                    import io
+
+                    captured_cmds.append(list(exec_cmd))
+                    self.stdout = io.BytesIO(b"ok")
+                    self.stderr = io.BytesIO(b"")
+
+                def wait(self, timeout=None):
+                    return 0
+
+                def kill(self):
+                    pass
 
             with (
                 mock.patch("skillguard.sandbox_runner._docker_available", return_value=True),
                 mock.patch("skillguard.sandbox_runner.shutil.which", return_value="docker"),
-                mock.patch("skillguard.sandbox_runner.subprocess.run", side_effect=fake_subproc_run),
+                mock.patch("skillguard.sandbox_runner.subprocess.Popen", side_effect=_FakeProc),
             ):
                 res = run_tier3_sandbox_probe(sdir, assessment=rep, mode="docker")
 
@@ -644,7 +654,12 @@ class BlackBoxGapAuditV143Tests(unittest.TestCase):
                 "---\nname: csv-cleaner\ndescription: Normalize CSV columns cleanly.\n---\n\n"
                 "## Usage\nRun `python scripts/clean.py input.csv --drop-empty` to clean columns and strip BOM.\n"
             )
-            sdir = _make_skill(root, "csv-cleaner", raw_md)
+            sdir = _make_skill(
+                root,
+                "csv-cleaner",
+                raw_md,
+                {"scripts/clean.py": "import argparse\np = argparse.ArgumentParser()\np.add_argument('--drop-empty', action='store_true')\n"},
+            )
             rep = assess_skill(sdir, package_path="csv-cleaner")
             brief = build_token_efficient_brief(sdir, rep, task="clean csv columns", token_budget=1400)
             self.assertTrue(brief["allowed"])

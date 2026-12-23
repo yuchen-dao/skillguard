@@ -12,7 +12,7 @@ Use the `skillguard_engine` MCP tools or `skillguard` CLI whenever a task involv
 
 - Ensure `skillguard` plugin MCP server (`skillguard_engine`) is active, or run via `python -m skillguard.cli`.
 - Optional: set `GITHUB_TOKEN` or `SKILLGUARD_GITHUB_TOKEN` to raise GitHub REST search rate limits from 60/hr to 5,000/hr.
-- Optional: run `python scripts/bootstrap_models.py --profile multilingual` for offline native cross-lingual retrieval.
+- Optional: run the SkillGuard repository's `bootstrap_models.py --profile multilingual` helper (from the checkout root) for offline native cross-lingual retrieval.
 
 ## MCP & CLI Usage Examples
 

@@ -22,17 +22,21 @@ def _is_readable(path: Path) -> bool:
 
 def resolve_cedict_path() -> Path:
     candidates = []
-    env_dir = os.environ.get("SKILLGUARD_MODEL_DIR")
+    env_dir = os.environ.get("SKILLGUARD_MODEL_DIR", "").strip()
     if env_dir:
-        candidates.append(Path(env_dir) / "cedict_1_0_ts_utf-8_mdbg.txt.gz")
-    candidates.append(Path.home() / ".skillguard" / "models" / "cedict_1_0_ts_utf-8_mdbg.txt.gz")
+        candidates.append(Path(env_dir).expanduser().resolve() / "cedict_1_0_ts_utf-8_mdbg.txt.gz")
+    sg_home = os.environ.get("SKILLGUARD_HOME", "").strip()
+    if sg_home:
+        candidates.append(Path(sg_home).expanduser().resolve() / "models" / "cedict_1_0_ts_utf-8_mdbg.txt.gz")
+    candidates.append((Path.home() / ".skillguard" / "models" / "cedict_1_0_ts_utf-8_mdbg.txt.gz").resolve())
     pkg_root = Path(__file__).resolve().parent.parent
-    candidates.append(pkg_root / "vendor_cedict" / "cedict_1_0_ts_utf-8_mdbg.txt.gz")
-    candidates.append(pkg_root.parent / "S1-Skill-Quality-Lab" / "rebuild" / "vendor_cedict" / "cedict_1_0_ts_utf-8_mdbg.txt.gz")
+    candidates.append((pkg_root / "vendor_cedict" / "cedict_1_0_ts_utf-8_mdbg.txt.gz").resolve())
     for c in candidates:
         if _is_readable(c):
             return c
-    return candidates[1]
+    if sg_home:
+        return Path(sg_home).expanduser().resolve() / "models" / "cedict_1_0_ts_utf-8_mdbg.txt.gz"
+    return (Path.home() / ".skillguard" / "models" / "cedict_1_0_ts_utf-8_mdbg.txt.gz").resolve()
 
 
 DEFAULT_CEDICT_PATH = resolve_cedict_path()
@@ -128,9 +132,9 @@ def _clean_glosses(raw_gloss: str) -> list[str]:
     return terms
 
 
-@functools.lru_cache(maxsize=1)
-def load_cedict(path_str: str | None = None) -> dict[str, list[str]]:
-    path = Path(path_str) if path_str else resolve_cedict_path()
+@functools.lru_cache(maxsize=4)
+def _load_cedict_cached(resolved_path: str) -> dict[str, list[str]]:
+    path = Path(resolved_path)
     if not path.is_file():
         return {}
     mapping: dict[str, list[str]] = {}
@@ -157,6 +161,11 @@ def load_cedict(path_str: str | None = None) -> dict[str, list[str]]:
                         if t not in existing and len(existing) < 6:
                             existing.append(t)
     return mapping
+
+
+def load_cedict(path_str: str | None = None) -> dict[str, list[str]]:
+    path = Path(path_str).expanduser().resolve() if path_str else resolve_cedict_path()
+    return _load_cedict_cached(str(path))
 
 
 def translate_zh_terms(text: str, max_word_len: int = 6) -> list[tuple[str, list[str]]]:

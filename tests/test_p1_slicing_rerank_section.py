@@ -171,11 +171,11 @@ class TestP1SlicingRerankSection(unittest.TestCase):
             self.assertFalse(brief["allowed"])
             self.assertEqual(brief["brief_markdown"], "")
 
-            mgr = SkillLibraryManager(home_dir=root / "home", extra_dirs=[root])
-            # Place a copy inside extra_dirs root/tail-poison
-            skill_dir = root / "tail-poison"
-            skill_dir.mkdir()
+            extra_root = root / "extra"
+            skill_dir = extra_root / "tail-poison"
+            skill_dir.mkdir(parents=True)
             (skill_dir / "SKILL.md").write_text((root / "SKILL.md").read_text(encoding="utf-8"), encoding="utf-8")
+            mgr = SkillLibraryManager(home_dir=root / "home", extra_dirs=[extra_root])
             sec_res = mgr.read_skill_section("tail-poison", "Safe Section 1")
             self.assertEqual(sec_res["status"], "blocked")
             self.assertNotIn("available_sections", sec_res)

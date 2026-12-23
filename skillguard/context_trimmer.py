@@ -48,6 +48,7 @@ class MarkdownSection:
     has_table: bool
     is_skeleton_candidate: bool
     source_file: str = "SKILL.md"
+    synthetic_parent_heading: str | None = None
 
 
 def estimate_tokens(text: str) -> int:
@@ -115,6 +116,7 @@ def parse_markdown_sections(raw_text: str, *, max_h2_tokens: int = 350) -> list[
             if len(sub_parts) > 1:
                 for sub_idx, sub in enumerate(sub_parts):
                     sub_first = sub.splitlines()[0].strip()
+                    synthesized_parent: str | None = None
                     if sub_idx == 0 and not sub_first.startswith("### "):
                         sec_body = sub
                         heading = h2_title
@@ -122,7 +124,11 @@ def parse_markdown_sections(raw_text: str, *, max_h2_tokens: int = 350) -> list[
                         level = 2
                     else:
                         h3_title = sub_first[4:].strip() if sub_first.startswith("### ") else h2_title
-                        sec_body = f"## {h2_title}\n{sub}" if not sub.startswith("## ") else sub
+                        if not sub.startswith("## "):
+                            sec_body = f"## {h2_title}\n{sub}"
+                            synthesized_parent = h2_title
+                        else:
+                            sec_body = sub
                         heading = h3_title
                         heading_path = f"{h2_title} / {h3_title}"
                         level = 3
@@ -136,6 +142,7 @@ def parse_markdown_sections(raw_text: str, *, max_h2_tokens: int = 350) -> list[
                         has_code=("```" in sec_body or "~~~" in sec_body),
                         has_table=bool(_TABLE_RE.search(sec_body)),
                         is_skeleton_candidate=bool(_SKELETON_HEADING_RE.search(heading)),
+                        synthetic_parent_heading=synthesized_parent,
                     ))
                     idx += 1
             else:
@@ -532,7 +539,15 @@ def collect_skill_sections(
 ) -> tuple[list[MarkdownSection], dict[str, list[str]]]:
     """Collect sections from SKILL.md AND audited references/*.md files, plus SKILL.md link contexts."""
     md_file = target if target.is_file() else (target / "SKILL.md")
-    raw_doc = md_file.read_text("utf-8-sig", errors="replace") if md_file.is_file() else ""
+    if not md_file.is_file():
+        raise ValueError(f"Integrity check failed: {md_file.name} missing")
+    expected_doc_sha = (assessment.get("identity") or {}).get("document_sha256")
+    if not expected_doc_sha:
+        raise ValueError(f"Integrity check failed: missing audited document SHA-256 for {md_file.name}")
+    raw_bytes = md_file.read_bytes()
+    if hashlib.sha256(raw_bytes).hexdigest() != expected_doc_sha:
+        raise ValueError(f"Integrity check failed: {md_file.name} changed after audit")
+    raw_doc = raw_bytes.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
     sections = parse_markdown_sections(raw_doc, max_h2_tokens=max_h2_tokens)
 
     link_contexts: dict[str, list[str]] = {}
@@ -552,14 +567,20 @@ def collect_skill_sections(
         next_idx = len(sections)
         for rel in ref_files:
             fp = target / rel
+            exp_ref_sha = (assessment.get("file_hashes") or {}).get(rel)
+            if not exp_ref_sha:
+                raise ValueError(f"Integrity check failed: missing audited SHA-256 for {rel}")
             if not fp.is_file():
-                continue
+                raise ValueError(f"Integrity check failed: audited file missing ({rel})")
             try:
                 if fp.stat().st_size > 200_000:
                     continue
-                ref_raw = fp.read_text("utf-8-sig", errors="replace")
-            except OSError:
-                continue
+                ref_bytes = fp.read_bytes()
+            except OSError as exc:
+                raise ValueError(f"Integrity check failed: unreadable file {rel}: {exc}") from exc
+            if hashlib.sha256(ref_bytes).hexdigest() != exp_ref_sha:
+                raise ValueError(f"Integrity check failed: {rel} changed after audit")
+            ref_raw = ref_bytes.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
             ref_secs = parse_markdown_sections(ref_raw, max_h2_tokens=max_h2_tokens)
             for rsec in ref_secs:
                 rsec.idx = next_idx
@@ -623,6 +644,8 @@ def build_token_efficient_brief(
     task: str = "",
     token_budget: int = 1400,
     skill_id: str | None = None,
+    root_id: str | None = None,
+    rel_path: str | None = None,
 ) -> dict:
     """Slice a vetted Skill into a compact, task-focused progressive brief to minimize Agent token burn.
 
@@ -657,7 +680,15 @@ def build_token_efficient_brief(
         }
 
     md_file = target if target.is_file() else (target / "SKILL.md")
-    raw_doc = md_file.read_text("utf-8-sig", errors="replace") if md_file.is_file() else ""
+    if not md_file.is_file():
+        raise ValueError(f"Integrity check failed: {md_file.name} missing")
+    expected_doc_sha = (assessment.get("identity") or {}).get("document_sha256")
+    if not expected_doc_sha:
+        raise ValueError(f"Integrity check failed: missing audited document SHA-256 for {md_file.name}")
+    raw_bytes = md_file.read_bytes()
+    if hashlib.sha256(raw_bytes).hexdigest() != expected_doc_sha:
+        raise ValueError(f"Integrity check failed: {md_file.name} changed after audit")
+    raw_doc = raw_bytes.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
     raw_doc_tokens = estimate_tokens(raw_doc)
     effective_full_tokens = max(full_tokens, raw_doc_tokens)
     sections = parse_markdown_sections(raw_doc)
@@ -671,11 +702,28 @@ def build_token_efficient_brief(
     verified_scripts: list[str] = []
     verified_refs: list[str] = []
     if target.is_dir():
-        for rel in sorted(assessment.get("file_hashes", {})):
+        from .integrity import compute_file_sha256, is_symlink_or_reparse
+
+        target_real = target.resolve()
+        for rel, exp_sha in sorted((assessment.get("file_hashes") or {}).items()):
+            if not rel or ".." in rel.replace("\\", "/").split("/"):
+                raise ValueError(f"Integrity check failed: invalid manifest path {rel!r}")
+            if not exp_sha:
+                raise ValueError(f"Integrity check failed: missing audited SHA-256 for {rel}")
+            cand_fp = target / rel
+            if is_symlink_or_reparse(cand_fp) or not cand_fp.is_file():
+                raise ValueError(f"Integrity check failed: audited file missing or symlinked ({rel})")
+            try:
+                if not cand_fp.resolve().is_relative_to(target_real):
+                    raise ValueError(f"Integrity check failed: path escapes package root ({rel})")
+                if compute_file_sha256(cand_fp) != exp_sha:
+                    raise ValueError(f"Integrity check failed: {rel} changed after audit")
+            except OSError as exc:
+                raise ValueError(f"Integrity check failed: unreadable file {rel}: {exc}") from exc
             if rel.lower().endswith((".py", ".sh", ".bash", ".ps1")):
-                verified_scripts.append(str((target / rel).resolve()))
+                verified_scripts.append(str(cand_fp.resolve()))
             elif rel.startswith(("references/", "rules/", "templates/", "examples/")) and rel != "SKILL.md":
-                verified_refs.append(str((target / rel).resolve()))
+                verified_refs.append(str(cand_fp.resolve()))
 
     if raw_doc and raw_doc_tokens <= MIN_SLICE_INPUT_TOKENS:
         tokens_saved = max(0, effective_full_tokens - raw_doc_tokens)
@@ -844,9 +892,11 @@ def build_token_efficient_brief(
         toc_preview = ", ".join(omitted_sections[:12])
         if len(omitted_sections) > 12:
             toc_preview += f", ... (+{len(omitted_sections) - 12} more)"
-        brief_parts.append(
-            f'[Omitted sections — use read_skill_section(skill_id="{canonical_id}", section="<name>")]: {toc_preview}'
-        )
+        if root_id and rel_path:
+            hint_args = f'skill_id="{canonical_id}", root_id="{root_id}", rel_path="{rel_path}", section="<name>"'
+        else:
+            hint_args = f'skill_id="{canonical_id}", section="<name>"'
+        brief_parts.append(f"[Omitted sections — use read_skill_section({hint_args})]: {toc_preview}")
     if footer_text:
         brief_parts.append(footer_text)
 

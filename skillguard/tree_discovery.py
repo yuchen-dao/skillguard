@@ -8,6 +8,9 @@ from pathlib import Path
 import stat
 
 
+from .integrity import is_system_temp_dir_name
+
+
 @dataclass(frozen=True)
 class PackageNode:
     rel_path: str
@@ -26,7 +29,7 @@ def is_link_or_junction(path: Path) -> bool:
     try:
         info = path.lstat()
     except OSError:
-        return False
+        return True
     return bool(getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
 
 
@@ -46,6 +49,9 @@ def discover_package_tree(root: Path) -> tuple[list[PackageNode], list[dict], li
         folder = Path(parent)
         dirs.sort()
         for name in dirs.copy():
+            if folder == root and is_system_temp_dir_name(name):
+                dirs.remove(name)
+                continue
             child = folder / name
             if is_link_or_junction(child):
                 dirs.remove(name)

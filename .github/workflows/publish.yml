@@ -8,16 +8,54 @@ on:
       target:
         description: "Publish target"
         type: choice
-        default: testpypi
+        default: dry-run
         options:
-          - testpypi
           - dry-run
+          - testpypi
 
 permissions:
   contents: read
 
 jobs:
+  verify-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install runtime dependency
+        run: python -m pip install --upgrade pip pyyaml
+
+      - name: Verify release tag matches package versions
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT_NAME" = "release" ]; then
+            python -B scripts/check_release_version.py --tag "$RELEASE_TAG"
+          else
+            python -B scripts/check_release_version.py --from-pyproject
+          fi
+
+      - name: Run full unit test suite on source
+        run: |
+          python -B - <<'EOF'
+          import unittest
+          suite = unittest.defaultTestLoader.discover("tests")
+          res = unittest.TextTestRunner(verbosity=2).run(suite)
+          assert res.testsRun > 0, "No tests executed"
+          assert res.wasSuccessful(), "Test failures/errors"
+          assert len(res.skipped) == 0, f"Unexpected skips: {res.skipped}"
+          print(f"SOURCE_TESTS_OK: {res.testsRun}")
+          EOF
+
   build-and-verify:
+    needs: verify-source
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -28,6 +66,12 @@ jobs:
 
       - name: Set up Python 3.11
         run: uv python install 3.11
+
+      - name: Verify release tag matches package versions
+        if: github.event_name == 'release'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 scripts/check_release_version.py --tag "$RELEASE_TAG"
 
       - name: Build sdist and wheel
         run: uv build
@@ -110,8 +154,90 @@ jobs:
           name: python-package-distributions
           path: dist/
 
-  publish-testpypi:
+  verify-sdist:
     needs: build-and-verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download dist artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: python-package-distributions
+          path: dist/
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install runtime dependency
+        run: python -m pip install --upgrade pip pyyaml
+
+      - name: Test unpacked sdist in isolated directory
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python - <<'EOF'
+          import glob, os, shutil, subprocess, sys, tarfile, tempfile, unittest
+
+          sdists = glob.glob("dist/*.tar.gz")
+          if len(sdists) != 1:
+              raise SystemExit(f"Expected exactly 1 sdist archive, got {sdists}")
+          with tempfile.TemporaryDirectory() as tmp:
+              with tarfile.open(sdists[0], "r:gz") as tf:
+                  members = tf.getmembers()
+                  if not members:
+                      raise SystemExit("Empty sdist archive")
+                  top_names = set()
+                  seen_paths = set()
+                  for m in members:
+                      norm = m.name.replace("\\", "/")
+                      if norm.startswith("/") or norm.startswith("./") or ":" in norm:
+                          raise SystemExit(f"Unsafe sdist path: {m.name}")
+                      parts = [p for p in norm.split("/") if p]
+                      if not parts or ".." in parts:
+                          raise SystemExit(f"Traversal in sdist path: {m.name}")
+                      canon = "/".join(parts)
+                      if canon in seen_paths:
+                          raise SystemExit(f"Duplicate normalized sdist path: {m.name}")
+                      seen_paths.add(canon)
+                      if not (m.isfile() or m.isdir()):
+                          raise SystemExit(f"Disallowed sdist member type (only regular files/dirs allowed): {m.name}")
+                      top_names.add(parts[0])
+                  if len(top_names) != 1:
+                      raise SystemExit(f"Expected exactly 1 top-level sdist root, got {sorted(top_names)}")
+                  tf.extractall(tmp)
+              top_dirs = [d for d in os.listdir(tmp) if os.path.isdir(os.path.join(tmp, d))]
+              if len(top_dirs) != 1:
+                  raise SystemExit(f"Expected exactly 1 top-level sdist dir, got {top_dirs}")
+              sdist_root = os.path.join(tmp, top_dirs[0])
+              if not os.path.isfile(os.path.join(sdist_root, "RELEASE_NOTES_v1.4.4.md")):
+                  raise SystemExit("Missing RELEASE_NOTES_v1.4.4.md in unpacked sdist")
+              env = dict(os.environ)
+              env.pop("PYTHONPATH", None)
+              ver_args = [sys.executable, "-B", "scripts/check_release_version.py"]
+              if os.environ.get("EVENT_NAME") == "release":
+                  ver_args.extend(["--tag", os.environ["RELEASE_TAG"]])
+              else:
+                  ver_args.append("--from-pyproject")
+              subprocess.run(ver_args, cwd=sdist_root, env=env, check=True)
+              check_code = (
+                  "import unittest\n"
+                  "suite = unittest.defaultTestLoader.discover('tests')\n"
+                  "res = unittest.TextTestRunner(verbosity=2).run(suite)\n"
+                  "if res.testsRun <= 0: raise SystemExit('No tests executed')\n"
+                  "if not res.wasSuccessful(): raise SystemExit('Test failures/errors')\n"
+                  "if res.skipped: raise SystemExit(f'Unexpected skips: {res.skipped}')\n"
+                  "print(f'SDIST_TESTS_OK: {res.testsRun}')\n"
+              )
+              subprocess.run(
+                  [sys.executable, "-B", "-c", check_code],
+                  cwd=sdist_root, env=env, check=True,
+              )
+          EOF
+
+  publish-testpypi:
+    needs: [build-and-verify, verify-sdist]
     if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
     runs-on: ubuntu-latest
     environment:
@@ -131,7 +257,7 @@ jobs:
           repository-url: https://test.pypi.org/legacy/
 
   publish-pypi:
-    needs: build-and-verify
+    needs: [build-and-verify, verify-sdist]
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     environment:
@@ -147,3 +273,5 @@ jobs:
           path: dist/
       - name: Publish to PyPI via OIDC
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          attestations: true

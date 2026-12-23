@@ -362,6 +362,8 @@ class RedTeamV141RegressionTests(unittest.TestCase):
             newest.write_bytes(b"d" * 6144)
 
             base_t = 1_700_000_000.0
+            os.utime(orphan_tmp, (base_t, base_t))
+            os.utime(orphan_partial, (base_t, base_t))
             os.utime(oldest, (base_t + 10, base_t + 10))
             os.utime(older_sub, (base_t + 20, base_t + 20))
             os.utime(old_dir, (base_t + 20, base_t + 20))

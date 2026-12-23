@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "skillguard-mcp"
-version = "1.4.3"
+version = "1.4.4"
 description = "Anti-fluff Agent Skill vetting gateway, local library curator, and live online GitHub skill discovery MCP plugin."
 readme = "README.md"
 license = {text = "Apache-2.0"}
@@ -71,9 +71,17 @@ include = [
     "/tests",
     "/README.md",
     "/README_ZH.md",
+    "/SECURITY.md",
+    "/CHANGELOG.md",
+    "/RELEASE_NOTES_v1.4.4.md",
     "/LICENSE",
     "/THIRD_PARTY_NOTICES.md",
     "/pyproject.toml",
+    "/plugin.json",
+    "/.claude-plugin/plugin.json",
+    "/gemini-extension.json",
+    "/assets/logo.svg",
+    "/scripts/check_release_version.py",
 ]
 exclude = [
     "/.git",

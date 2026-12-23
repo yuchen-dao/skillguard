@@ -18,6 +18,7 @@ from .context_trimmer import (
     parse_markdown_sections,
     score_section,
 )
+from .integrity import extract_logical_skill_name
 from .neural_bge import get_bge_encoder
 from .quality_grader import grade_intrinsic_quality
 
@@ -172,9 +173,39 @@ def select_candidates(
     lead_text_per_pkg: list[str] = []
     chunks_per_pkg: list[list[str]] = []
 
+    def _pkg_cache_id(pkg_item: dict) -> str:
+        rid = str(pkg_item.get("root_id") or "")
+        return f"{rid}::{pkg_item['path']}" if rid else str(pkg_item["path"])
+
+    def _pkg_logical_leaf(pkg_item: dict) -> str:
+        r_ass = pkg_item.get("assessment") or {}
+        is_managed = bool(pkg_item.get("repo_slug")) or (pkg_item.get("root_id") == "quarantine")
+        explicit = pkg_item.get("logical_name") or r_ass.get("logical_name")
+        if is_managed and explicit:
+            explicit = extract_logical_skill_name(str(explicit), managed_slug=True)
+        return extract_logical_skill_name(
+            pkg_item.get("path", ""),
+            explicit_name=str(explicit) if explicit else None,
+            managed_slug=is_managed,
+        ).casefold()
+
+    def _pkg_repo_key(pkg_item: dict) -> str:
+        repo_slug = str(pkg_item.get("repo_slug") or "").strip()
+        if repo_slug:
+            return repo_slug.casefold()
+        p_raw = str(pkg_item.get("path") or "")
+        if "/" in p_raw:
+            parts = p_raw.split("/")
+            return "/".join(parts[:2]) if len(parts) >= 2 else parts[0]
+        if p_raw.count("__") >= 2:
+            parts = p_raw.split("__")
+            return f"{parts[0]}__{parts[1]}"
+        return ""
+
     for pkg in packages:
         r = pkg["assessment"]
-        path_leaf = pkg["path"].rsplit("/", 1)[-1].replace("-", " ").replace("_", " ")
+        logical_leaf_raw = _pkg_logical_leaf(pkg)
+        path_leaf = logical_leaf_raw.replace("-", " ").replace("_", " ")
         purpose = r.get("declared_tags", {}).get("purpose", "")
         pp = r.get("purpose_profile", {})
         primary = pp.get("resolved_functional") or pp.get("primary_functional") or r.get("category") or ""
@@ -190,12 +221,13 @@ def select_candidates(
             doc_chunks = [f"{path_leaf}. {purpose}. {headings}. {primary} {sub_cats} {platforms}".strip()]
         chunks_per_pkg.append(doc_chunks[:6])
 
-        # Stage A BM25 indexes name, full lead chunk (full description + intro), headings, facets, L2 sub-categories, capabilities
+        # Stage A BM25 indexes logical name + repo context (never raw quarantine hash slugs)
         lead_desc = doc_chunks[0] if doc_chunks else purpose
+        repo_ctx = _pkg_repo_key(pkg).replace("/", " ").replace("__", " ").replace("-", " ")
         field_pairs = [
             (f"{path_leaf} {purpose}", 3),
             (f"{lead_desc} {headings} {primary} {non_plat} {facets} {sub_cats} {platforms} {caps}", 2),
-            (pkg["path"].replace("/", " ").replace("-", " "), 1),
+            (f"{repo_ctx} {path_leaf}".strip(), 1),
         ]
         tf: Counter[str] = Counter()
         stem_tf: Counter[str] = Counter()
@@ -345,7 +377,7 @@ def select_candidates(
             flat_texts: list[str] = []
             flat_slices: list[tuple[int, int, int]] = []
             for idx in pool_indices:
-                c_key = f"{backend_tag}::{packages[idx]['path']}"
+                c_key = f"{backend_tag}::{_pkg_cache_id(packages[idx])}"
                 if c_key not in chunk_cache:
                     s = len(flat_texts)
                     c_list = chunks_per_pkg[idx]
@@ -356,13 +388,13 @@ def select_candidates(
             if flat_texts:
                 all_vecs = enc.encode_texts(flat_texts, is_query=False, max_length=160)
                 for idx, s, e in flat_slices:
-                    chunk_cache[f"{backend_tag}::{packages[idx]['path']}"] = all_vecs[s:e]
+                    chunk_cache[f"{backend_tag}::{_pkg_cache_id(packages[idx])}"] = all_vecs[s:e]
                 bge_candidates_encoded = len(to_encode_idx)
 
             q_vec = enc.encode_texts([dense_query_text], is_query=True, max_length=128)[0]
             q_v = q_vec
             for idx in pool_indices:
-                c_vecs = chunk_cache[f"{backend_tag}::{packages[idx]['path']}"]
+                c_vecs = chunk_cache[f"{backend_tag}::{_pkg_cache_id(packages[idx])}"]
                 sims = sorted((float(x) for x in (c_vecs @ q_vec)), reverse=True)
                 max_sim = sims[0]
                 sec_sim = sims[1] if len(sims) > 1 else max_sim
@@ -403,7 +435,7 @@ def select_candidates(
     )
     leaf_vocab_all: set[str] = set()
     for p in packages:
-        lf = p["path"].rsplit("/", 1)[-1].rsplit("__", 1)[-1].casefold()
+        lf = _pkg_logical_leaf(p)
         leaf_vocab_all.add(lf)
         leaf_vocab_all.update(pt for pt in re.split(r"[-_]+", lf) if len(pt) >= 2)
 
@@ -526,7 +558,7 @@ def select_candidates(
                     or (_light_en_stem(t) in lit_stems)
                     or any(al in lit_set for al in DOMAIN_ALIASES.get(t, ()))
                 }
-                leaf_i = pkg["path"].rsplit("/", 1)[-1].rsplit("__", 1)[-1].casefold()
+                leaf_i = _pkg_logical_leaf(pkg)
                 name_i = str(pkg["assessment"].get("name") or leaf_i).casefold()
                 exact_id_toks = {leaf_i, name_i} | set(re.split(r"[-_]+", leaf_i)) | set(re.split(r"[-_]+", name_i))
                 strong_entity_pass = bool(primary_entity_anchors & exact_id_toks) or any(
@@ -604,7 +636,7 @@ def select_candidates(
         qg = r.get("quality_grade") or grade_intrinsic_quality(r)
         q_tier = qg["tier"]
         q_weight = float(qg["retrieval_weight"])
-        leaf_raw = pkg["path"].rsplit("/", 1)[-1].rsplit("__", 1)[-1].casefold()
+        leaf_raw = _pkg_logical_leaf(pkg)
         leaf_parts = [p for p in re.split(r"[-_]+", leaf_raw) if len(p) >= 2 and p not in _GENERIC_META_TOKENS]
         specific_q = {t for t in (*literal_q_tokens, *bridge_tokens) if t not in _EN_STOPWORDS and t not in _GENERIC_META_TOKENS}
         leaf_bonus = 1.0
@@ -620,6 +652,9 @@ def select_candidates(
         candidates.append({
             "_pkg_idx": i,
             "path": pkg["path"],
+            "root_id": pkg.get("root_id"),
+            "logical_name": leaf_raw,
+            "repo_slug": _pkg_repo_key(pkg),
             "score": round(final_score, 5),
             "relevance_score": round(relevance_score, 5),
             "quality_tier": q_tier,
@@ -650,8 +685,8 @@ def select_candidates(
         for c in top_k_cands:
             pidx = c["_pkg_idx"]
             pkg = packages[pidx]
-            pkg_path = pkg["path"]
-            secs = sec_cache.get(pkg_path)
+            pkg_cache_id = _pkg_cache_id(pkg)
+            secs = sec_cache.get(pkg_cache_id)
             if secs is None:
                 abs_p = pkg.get("abs_path")
                 raw_md = ""
@@ -669,7 +704,7 @@ def select_candidates(
                     # Fallback for in-memory/mock catalogs without abs_path on disk
                     ctx_chunks = list((pkg["assessment"].get("context_profile") or {}).get("doc_chunks") or [])
                     secs = parse_markdown_sections("\n\n".join(f"## Section {k+1}\n{ch}" for k, ch in enumerate(ctx_chunks)))
-                sec_cache[pkg_path] = secs
+                sec_cache[pkg_cache_id] = secs
 
             if not secs:
                 continue
@@ -692,7 +727,7 @@ def select_candidates(
             if enc is not None and dense_query_text.strip() and top_secs and len(secs) > 6:
                 sec_vec_cache: dict[str, object] = catalog.setdefault("_p1_sec_vec_cache", {})
                 backend_tag = getattr(enc, "backend_name", "bge")
-                uncached_secs = [s for s in top_secs if f"{backend_tag}::{pkg_path}::{s.idx}" not in sec_vec_cache]
+                uncached_secs = [s for s in top_secs if f"{backend_tag}::{pkg_cache_id}::{s.idx}" not in sec_vec_cache]
                 if uncached_secs:
                     new_vecs = enc.encode_texts(
                         [f"{s.heading_path}\n{s.body[:600]}" for s in uncached_secs],
@@ -700,9 +735,9 @@ def select_candidates(
                         max_length=160,
                     )
                     for s, vec in zip(uncached_secs, new_vecs):
-                        sec_vec_cache[f"{backend_tag}::{pkg_path}::{s.idx}"] = vec
+                        sec_vec_cache[f"{backend_tag}::{pkg_cache_id}::{s.idx}"] = vec
                 s_sims = sorted(
-                    (float(sec_vec_cache[f"{backend_tag}::{pkg_path}::{s.idx}"] @ q_v) for s in top_secs),
+                    (float(sec_vec_cache[f"{backend_tag}::{pkg_cache_id}::{s.idx}"] @ q_v) for s in top_secs),
                     reverse=True,
                 )
                 sec_max_sim = 0.78 * s_sims[0] + 0.22 * (s_sims[1] if len(s_sims) > 1 else s_sims[0])
@@ -711,16 +746,21 @@ def select_candidates(
                     gain = min(0.18, (sec_max_sim - orig_sim) * 0.9)
                     c["score"] = round(c["score"] * (1.0 + gain), 5)
 
-        # Sibling Diff Rerank (remove shared repo/ecosystem common factors)
+        # Sibling Diff Rerank (remove shared repo/ecosystem common factors using logical repo_slug)
         eco_groups: dict[str, list[dict]] = defaultdict(list)
         for c in top_k_cands:
+            rkey = c.get("repo_slug") or ""
             p = c["path"]
-            if "/" in p:
+            if rkey:
+                eco_groups[rkey].append(c)
+            elif "/" in p:
                 eco_groups[p.rsplit("/", 1)[0]].append(c)
             elif "__" in p:
                 eco_groups[p.rsplit("__", 1)[0]].append(c)
         # Fallback to top-level repo root if parent dir has < 2 siblings
         for c in top_k_cands:
+            if c.get("repo_slug"):
+                continue
             p = c["path"]
             if "/" in p:
                 parent = p.rsplit("/", 1)[0]
@@ -739,7 +779,7 @@ def select_candidates(
             repo_tokens = set(_tokenize(eco_key))
             tok_df: Counter[str] = Counter()
             for sib in siblings:
-                leaf = sib["path"].rsplit("/", 1)[-1].rsplit("__", 1)[-1]
+                leaf = sib.get("logical_name") or _pkg_logical_leaf(packages[sib["_pkg_idx"]])
                 purpose_txt = sib.get("purpose") or ""
                 tok_df.update(set(_tokenize(f"{leaf} {purpose_txt}")))
             thresh = max(2, int(len(siblings) * 0.6))
@@ -752,7 +792,7 @@ def select_candidates(
             no_diff_sibs: list[dict] = []
             for sib in siblings:
                 pidx = sib["_pkg_idx"]
-                leaf = sib["path"].rsplit("/", 1)[-1].rsplit("__", 1)[-1]
+                leaf = sib.get("logical_name") or _pkg_logical_leaf(packages[pidx])
                 headings_txt = " ".join((packages[pidx]["assessment"].get("context_profile") or {}).get("headings", []))
                 unique_leaf = set(_tokenize(leaf)) - common_factors
                 unique_heads = set(_tokenize(headings_txt)) - common_factors
@@ -780,7 +820,7 @@ def select_candidates(
         if q_and_bridge and len(top_k_cands) >= 2:
             leaf_covs: list[tuple[dict, float, set[str]]] = []
             for c in top_k_cands:
-                leaf = c["path"].rsplit("/", 1)[-1].rsplit("__", 1)[-1]
+                leaf = c.get("logical_name") or _pkg_logical_leaf(packages[c["_pkg_idx"]])
                 leaf_terms = set(_tokenize(leaf)) - _EN_STOPWORDS - _GENERIC_META_TOKENS - _GENERIC_LEAF_NO_BONUS
                 cov = (len(leaf_terms & q_and_bridge) / len(leaf_terms)) if leaf_terms else 0.0
                 unmentioned = leaf_terms - q_and_bridge
@@ -795,10 +835,11 @@ def select_candidates(
                     and other["score"] >= c["score"] * 0.85
                     for other, other_cov, _ in leaf_covs
                 ):
-                    penalties[c["path"]] = 0.88
+                    penalties[f"{c.get('root_id') or ''}::{c['path']}"] = 0.88
             for c in top_k_cands:
-                if c["path"] in penalties:
-                    c["score"] = round(c["score"] * penalties[c["path"]], 5)
+                ck = f"{c.get('root_id') or ''}::{c['path']}"
+                if ck in penalties:
+                    c["score"] = round(c["score"] * penalties[ck], 5)
 
         for c in candidates:
             c.pop("_pkg_idx", None)
@@ -810,7 +851,11 @@ def select_candidates(
     repo_shortlist_counts: Counter[str] = Counter()
     max_per_repo = 1 if not primary_entity_anchors else 2
 
-    def _repo_bucket(pkg_path: str) -> str:
+    def _repo_bucket(cand_item: dict) -> str:
+        rslug = str(cand_item.get("repo_slug") or "").strip()
+        if rslug:
+            return rslug
+        pkg_path = str(cand_item.get("path") or "")
         if "/" in pkg_path:
             parts = pkg_path.split("/")
             return "/".join(parts[:2]) if len(parts) >= 2 else parts[0]
@@ -826,7 +871,7 @@ def select_candidates(
         if cid in cluster_rep:
             cluster_rep[cid]["collapsed_duplicates"].append(cand["path"])
             continue
-        rbucket = _repo_bucket(cand["path"])
+        rbucket = _repo_bucket(cand)
         if rbucket and repo_shortlist_counts[rbucket] >= max_per_repo:
             continue
         if len(shortlist) < limit:

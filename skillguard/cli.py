@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 
 from . import __version__
@@ -17,6 +18,23 @@ from .online_discovery import default_public_index_path
 from .paths import get_cache_breakdown_bytes, get_cache_layout, resolve_asset_path
 
 
+def _emit_cli_error(exc: Exception, *, as_json: bool = False, target: str | None = None) -> int:
+    if os.environ.get("SKILLGUARD_DEBUG") == "1":
+        raise exc
+    if as_json:
+        payload: dict[str, object] = {
+            "ok": False,
+            "error_type": type(exc).__name__,
+            "message": str(exc),
+        }
+        if target is not None:
+            payload["target"] = target
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"[ERR] {type(exc).__name__}: {exc}", file=sys.stderr)
+    return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         try:
@@ -25,6 +43,7 @@ def main(argv: list[str] | None = None) -> int:
             pass
 
     parser = argparse.ArgumentParser(prog="skillguard", description=__doc__)
+    parser.add_argument("--version", action="version", version=f"skillguard {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_ins = sub.add_parser("inspect", help="Audit a local skill folder, .md file, or GitHub repo/URL.")
@@ -56,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     p_fb.add_argument("verdict", choices=["PASS", "FAIL"])
     p_fb.add_argument("--delta", type=float, default=None)
     p_fb.add_argument("--notes", type=str, default="")
+    p_fb.add_argument("--json", action="store_true")
 
     p_sbx = sub.add_parser("verify-sandbox", help="Run Tier-3 isolated Docker/subprocess verification checks on a skill.")
     p_sbx.add_argument("target", type=str)
@@ -104,27 +124,11 @@ def main(argv: list[str] | None = None) -> int:
         target_p = Path(args.target)
         try:
             if target_p.exists():
-                rep = assess_skill(target_p, enable_semantic_views=True)
-                out = {"source_type": "local", "target": str(target_p.resolve()), "assessment": rep}
+                out = SkillLibraryManager().inspect_target(str(target_p))
             else:
                 out = SkillLibraryManager().inspect_target(args.target)
-        except (FileNotFoundError, IsADirectoryError, ValueError, OSError) as exc:
-            if args.json:
-                print(
-                    json.dumps(
-                        {
-                            "ok": False,
-                            "error_type": type(exc).__name__,
-                            "message": str(exc),
-                            "target": args.target,
-                        },
-                        ensure_ascii=False,
-                        indent=2,
-                    )
-                )
-            else:
-                print(f"[ERR] {type(exc).__name__}: {exc}", file=sys.stderr)
-            return 2
+        except (ValueError, FileNotFoundError, IsADirectoryError, PermissionError, OSError, sqlite3.Error) as exc:
+            return _emit_cli_error(exc, as_json=args.json, target=args.target)
         if args.json or out["source_type"] == "github":
             print(json.dumps(out, ensure_ascii=False, indent=2))
         else:
@@ -141,29 +145,34 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "catalog":
-        pipe = ProgressiveEvaluationPipeline(cache_path=args.cache, enable_semantic_views=False)
         try:
-            cat = pipe.ingest_catalog(args.path)
-            if args.sub_category:
-                pipe.apply_task_filter(cat, sub_category=args.sub_category)
-        finally:
-            pipe.close()
+            pipe = ProgressiveEvaluationPipeline(cache_path=args.cache, enable_semantic_views=False)
+            try:
+                cat = pipe.ingest_catalog(args.path)
+                if args.sub_category:
+                    pipe.apply_task_filter(cat, sub_category=args.sub_category)
+            finally:
+                pipe.close()
+        except (ValueError, FileNotFoundError, IsADirectoryError, PermissionError, OSError, sqlite3.Error) as exc:
+            return _emit_cli_error(exc, as_json=args.json, target=str(args.path))
         if args.json:
             print(json.dumps(cat, ensure_ascii=False, indent=2))
         else:
             print(f"Assessed: {cat['assessed']} | Tiers: {cat['quality_tier_counts']} | SubDomains: {cat['sub_category_counts']}")
         return 0
 
-    if args.command == "verify-sandbox" and Path(args.target).exists():
-        from .sandbox_runner import run_tier3_sandbox_probe
-
-        out = run_tier3_sandbox_probe(
-            args.target,
-            mode=args.mode,
-            timeout_sec=args.timeout,
-            allow_host_subprocess=args.allow_host_subprocess,
-            caller_context="cli",
-        )
+    if args.command == "verify-sandbox" and Path(args.target).exists() and not args.apply_feedback:
+        try:
+            out = SkillLibraryManager().verify_skill_sandbox(
+                args.target,
+                mode=args.mode,
+                timeout_sec=args.timeout,
+                apply_feedback=False,
+                allow_host_subprocess=args.allow_host_subprocess,
+                caller_context="cli",
+            )
+        except (ValueError, FileNotFoundError, IsADirectoryError, PermissionError, OSError, sqlite3.Error) as exc:
+            return _emit_cli_error(exc, as_json=args.json, target=args.target)
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
 
@@ -264,26 +273,41 @@ def main(argv: list[str] | None = None) -> int:
             "cache_breakdown_mb": breakdown_mb,
             "cache_quota_mb": quota_mb,
             "init_pin_status": pin_status,
-            "github_token_configured": bool(os.environ.get("SKILLGUARD_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")),
+            "github_token_configured": bool(
+                os.environ.get("SKILLGUARD_GITHUB_TOKEN")
+                or os.environ.get("GITHUB_TOKEN")
+                or os.environ.get("GH_TOKEN")
+            ),
         }
         print(json.dumps(diag, ensure_ascii=False, indent=2))
         return 0
 
-    mgr = SkillLibraryManager()
+    try:
+        mgr = SkillLibraryManager()
+    except (ValueError, FileNotFoundError, IsADirectoryError, PermissionError, OSError, sqlite3.Error) as exc:
+        return _emit_cli_error(exc, as_json=bool(getattr(args, "json", False)))
 
     if args.command == "status":
-        print(json.dumps(mgr.get_status(), ensure_ascii=False, indent=2))
+        try:
+            print(json.dumps(mgr.get_status(), ensure_ascii=False, indent=2))
+        except (ValueError, FileNotFoundError, IsADirectoryError, PermissionError, OSError, sqlite3.Error) as exc:
+            return _emit_cli_error(exc, as_json=False)
         return 0
 
     if args.command == "resolve":
-        out = mgr.resolve_for_task(
-            args.task,
-            enable_online_search=args.online,
-            use_llm=args.llm,
-            sub_category=args.sub_category,
-            min_tier=args.min_tier,
-            token_budget=args.budget,
-        )
+        try:
+            if args.budget <= 0:
+                raise ValueError("--budget must be a positive integer")
+            out = mgr.resolve_for_task(
+                args.task,
+                enable_online_search=args.online,
+                use_llm=args.llm,
+                sub_category=args.sub_category,
+                min_tier=args.min_tier,
+                token_budget=args.budget,
+            )
+        except (ValueError, FileNotFoundError, IsADirectoryError, PermissionError, OSError, sqlite3.Error) as exc:
+            return _emit_cli_error(exc, as_json=args.json)
         if args.json:
             print(json.dumps(out, ensure_ascii=False, indent=2))
         else:
@@ -291,8 +315,12 @@ def main(argv: list[str] | None = None) -> int:
             sel = out.get("selected")
             if sel:
                 br = sel["brief"]
+                disp_name = sel.get("logical_name") or sel.get("name") or ""
+                if not disp_name or disp_name == ".":
+                    raw_p = str(sel.get("path") or "")
+                    disp_name = raw_p if (raw_p and raw_p != ".") else Path(str(sel.get("abs_path") or "")).name or raw_p
                 print(
-                    f"Selected: {sel['path']} [{sel['quality_tier']} | {sel['substance_score']}/100] "
+                    f"Selected: {disp_name} [{sel['quality_tier']} | {sel['substance_score']}/100] "
                     f"(tokens: {br['injected_tokens']}/{br['full_package_tokens']}, saved {br['savings_pct']}%)"
                 )
                 print("-" * 60)
@@ -302,24 +330,34 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "import":
-        out = mgr.import_collection(args.source, min_tier=args.min_tier)
+        try:
+            out = mgr.import_collection(args.source, min_tier=args.min_tier)
+        except (ValueError, FileNotFoundError, IsADirectoryError, PermissionError, OSError, sqlite3.Error) as exc:
+            return _emit_cli_error(exc, as_json=args.json, target=args.source)
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
 
     if args.command == "feedback":
-        out = mgr.record_outcome(args.skill_name, verdict=args.verdict, task_gain_delta=args.delta, notes=args.notes)
-        print(json.dumps(out, ensure_ascii=False, indent=2))
+        try:
+            out = mgr.record_outcome(args.skill_name, verdict=args.verdict, task_gain_delta=args.delta, notes=args.notes)
+        except (ValueError, FileNotFoundError, IsADirectoryError, PermissionError, OSError, sqlite3.Error) as exc:
+            return _emit_cli_error(exc, as_json=args.json, target=args.skill_name)
+        payload = {"ok": True, **out} if args.json else out
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
 
     if args.command == "verify-sandbox":
-        out = mgr.verify_skill_sandbox(
-            args.target,
-            mode=args.mode,
-            timeout_sec=args.timeout,
-            apply_feedback=args.apply_feedback,
-            allow_host_subprocess=args.allow_host_subprocess,
-            caller_context="cli",
-        )
+        try:
+            out = mgr.verify_skill_sandbox(
+                args.target,
+                mode=args.mode,
+                timeout_sec=args.timeout,
+                apply_feedback=args.apply_feedback,
+                allow_host_subprocess=args.allow_host_subprocess,
+                caller_context="cli",
+            )
+        except (ValueError, FileNotFoundError, IsADirectoryError, PermissionError, OSError, sqlite3.Error) as exc:
+            return _emit_cli_error(exc, as_json=args.json, target=args.target)
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
 

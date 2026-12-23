@@ -30,7 +30,7 @@ _HOOK_MARKER = "skillguard"
 _RULES_BODY = """## SkillGuard Tool Usage Policy
 - **Before coding with unfamiliar SDKs, CLIs, frameworks, or third-party APIs**, call SkillGuard (`resolve_skill_for_task`) to fetch vetted, up-to-date skill guidance instead of guessing outdated flags.
 - **On-demand depth**: If a returned brief lists `[Omitted sections ...]`, call `read_skill_section(skill_id, section)` to load only the needed section rather than asking the user to paste docs.
-- **Security boundary**: Respect SkillGuard Grade D/F blocks—do not bypass quarantined skills or execute unvetted external skill scripts directly."""
+- **Security boundary**: Respect SkillGuard Grade D blocks—do not bypass quarantined skills or execute unvetted external skill scripts directly."""
 
 _MD_MANAGED_BLOCK = f"{_MD_BEGIN}\n{_RULES_BODY}\n{_MD_END}"
 
@@ -43,7 +43,7 @@ def build_uvx_command(*, pinned: bool = True, pin_version: str | None = None) ->
         return "uvx", ["skillguard-mcp"]
     ver = (pin_version if pin_version is not None else __version__).strip()
     if not ver or not _PEP440_VER_RE.fullmatch(ver):
-        raise ValueError(f"Invalid --pin-version '{ver}': expected a PEP 440 numeric release version (e.g. 1.4.3).")
+        raise ValueError(f"Invalid --pin-version '{ver}': expected a PEP 440 numeric release version (e.g. {__version__}).")
     return "uvx", ["--from", f"skillguard-mcp=={ver}", "skillguard-mcp"]
 
 
@@ -304,7 +304,16 @@ def _plan_toml_block(path: Path, *, uninstall: bool, pinned: bool = True, pin_ve
                 has_manual = True
         except Exception:
             pass
-    elif re.search(r"(?m)^\s*\[mcp_servers\.skillguard\]", orig):
+    elif re.search(
+        r"""(?m)^\s*\[\s*(?:mcp_servers|"mcp_servers"|'mcp_servers')\s*\.\s*(?:skillguard|"skillguard"|'skillguard')\s*(?:\.|\]\s*(?:#.*)?$)""",
+        orig,
+    ) or re.search(
+        r"""(?m)^\s*(?:mcp_servers|"mcp_servers"|'mcp_servers')\s*\.\s*(?:skillguard|"skillguard"|'skillguard')\s*(?:\.|=)""",
+        orig,
+    ) or re.search(
+        r"""(?ms)^\s*\[\s*(?:mcp_servers|"mcp_servers"|'mcp_servers')\s*\][^\[]*^\s*(?:skillguard|"skillguard"|'skillguard')\s*(?:\.|=)""",
+        orig,
+    ):
         has_manual = True
 
     if has_manual:

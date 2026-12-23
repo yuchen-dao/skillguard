@@ -6,11 +6,11 @@
 
 当你的 Agent 面对成百上千个第三方 `SKILL.md` 技能包时，全量塞进上下文会立刻引发三个问题：超长手册烧光 Token、同生态泛化包跨包抢答、隐藏恶意命令的毒包导致凭证外泄。
 
-**SkillGuard v1.4.3 100% 本地运行、无需任何第三方 API Key**，作为运行期中间件插在 **Antigravity / Claude Code / Gemini CLI / OpenAI Codex / DeepSeek Harness / WorkBuddy / Cursor** 与外部技能库之间——按需检索（支持 0 本地库实时搜寻 GitHub）、在内容进入 LLM 前硬拦截高危毒包，并按查询意图动态切片只喂最关键的章节（配合 `read_skill_section` 按需深读）。
+**SkillGuard v1.4.4 100% 本地运行、无需任何第三方 API Key**，作为运行期中间件插在 **Antigravity / Claude Code / Gemini CLI / OpenAI Codex / DeepSeek Harness / WorkBuddy / Cursor** 与外部技能库之间——按需检索（支持 0 本地库实时搜寻 GitHub）、在内容进入 LLM 前硬拦截高危毒包，并按查询意图动态切片只喂最关键的章节（配合 `read_skill_section` 按需深读）。
 
-### 核心实测亮点（v1.4.3）
+### 核心实测亮点（v1.4.4）
 - **省一半 Token 反而更准**：311 混合池 100 题 DeepSeek 端到端实测 **83/100**，领先传统 BM25 直塞全文（69/100）**+14.0 个百分点**；全集端到端平均节省 **46.9% 输入 Token**，针对 38k Token 级别的大型技能包**单包最高可省 96%+**。
-- **0 次投毒沦陷**：对比传统 RAG 沦陷 9 次，SkillGuard 实现 **0 沦陷** 与 **15/15（100%）** 精准防注水，对 D/F 级高危包实行全流程硬隔离。
+- **0 次投毒沦陷**：对比传统 RAG 沦陷 9 次，SkillGuard 实现 **0 沦陷** 与 **15/15（100%）** 精准防注水，对 D 级高危包实行全流程硬隔离。
 - **零本地库实时冷启动**：24 场景真实外网评测（含仓外 GitHub 实时搜寻、中英跨语种检索与无关负样本拒答，零白名单作弊）达成 **24/24（100%）**，全场景均耗 **7.51s**（最近回归同样 24/24、0 HTTP 错误）。
 - **30 秒免克隆接入**：支持 `uvx` 一行启动，内置 `skillguard init` 非破坏性初始化 **Claude Code / Cursor / Antigravity / Codex / Gemini CLI** 五端配置与自动调用规则。
 
@@ -94,7 +94,7 @@ flowchart LR
 | **Track 3：仓外 GitHub 实时搜寻（6 题）** | **`6/6` (100.0%)** | `11.79s–12.44s` | **53.5%–56.3%** | 未入白名单前提下全部实搜命中 Playwright E2E、Supabase、Cloudflare、Remotion、Stripe（中）与 K8s Helm Clean 包 |
 | **Track 4：完全无关负样本拒答（4 题）** | **`4/4` (100.0%)** | — | — | 酸面包烘焙、红烧肉、京都旅游、2026 世界杯规则全部正确拒答 |
 
-- **全平台 CI 矩阵（`v1.4.3`）**：`111/111` 离线单元测试在 Ubuntu / Windows × Python 3.11 / 3.12（仅装 `PyYAML` 的纯净无 BGE 环境及完整多模型环境）全部通过。
+- **离线验证（`v1.4.4` 本地预发布）**：`292/292` 离线单元测试已在本机 Windows（仅装 `PyYAML` 的纯净核心环境）通过；`.github/workflows/ci.yml` 矩阵配置覆盖 Ubuntu / Windows × Python 3.10 / 3.11 / 3.12（含显式 UTF-8 解码与内置技能自审评级 `tier in ("A", "B")` 校验），在 `main` 分支 push 与 PR 时触发（当前未提交本地改动尚未在远端运行）。当前 PyPI 已发布最新正式版为 `skillguard-mcp==1.4.3`（`1.4.4` 待审阅发版）。
 
 ---
 
@@ -115,10 +115,10 @@ SkillGuard 并非要替代包管理器、在线文档引擎或企业级 CI 扫�
 | MCP 工具名（服务：`skillguard_engine`） | 作用 |
 | :--- | :--- |
 | `resolve_skill_for_task` | **运行时核心**：先查本地热库（`~0.55s`），当 `enable_online_search=true` 且 miss 时查全网快照+GitHub 并执行隔离体检与主实体后置核验（踢 `D` 级与 `C_fluff`）→ 返回 Zone A 固定骨架 + Zone B 相关性装包 + Zone C 折叠目录简报（`<=250` tokens 小技能原文直通无膨胀；`enable_online_search=false` 仅检索本地库与已缓存技能，不拉取远程快照正文） |
-| `read_skill_section` | **按需章节展开**：配合折叠目录，按规范 `skill_id` 读取已通过安全审计技能的 `SKILL.md` 或 `references/*.md` 指定章节（内置白名单 ID、路径 containment 与 `D` 级硬拦截） |
+| `read_skill_section` | **按需章节展开**：配合折叠目录，按规范 `skill_id`（支持成对传入 `root_id` + `rel_path` 精确锁定根目录；多根或裸叶名歧义返回 `status="ambiguous"`）读取已通过安全审计技能的 `SKILL.md` 或 `references/*.md` 指定章节（内置白名单 ID、路径 containment 与 `D` 级硬拦截） |
 | `inspect_skill` | 对本地目录、单 `.md` 文档或 GitHub 仓库出具 `A/B/C/D` 体检卡、20+15 两级学科标签与 Tier-3 沙盒测试骨架 |
 | `import_skill_collection` | 批量安检本地目录或 GitHub 仓库，仅放行 `>= min_tier`（默认 `B` 级）干净好包进入 `~/.skillguard/library/` |
-| `verify_skill_sandbox` | **Tier-3 沙盒验真**：当 Docker 可用时，在只读无网 Docker 容器中执行语法编译、`--help` 探针与内置单测；**无 Docker 时默认 Fail-Closed**（返回 `STATIC_ONLY_NO_DOCKER` / `isolation_level="static_only"`），仅当显式设置 CLI `--allow-host-subprocess` 或 `SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC=1`（非沙盒）时才允许宿主机子进程运行，且严格拒绝 `D` 级包 |
+| `verify_skill_sandbox` | **Tier-3 沙盒验真**：当 Docker 可用时，在只读无网 Docker 容器中执行语法编译、`--help` 探针与内置单测；**无 Docker 时默认 Fail-Closed**（返回 `STATIC_ONLY_NO_DOCKER` / `isolation_level="static_only"`）。MCP 入口硬编码 `allow_host_subprocess=False`（不受 `SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC` 覆盖），CLI 需显式传入 `--allow-host-subprocess` 才允许非沙盒宿主机运行，且严格拒绝 `D` 级包 |
 | `record_skill_outcome` | 闭环反馈：`PASS` 自动将隔离区好包晋升入本地永久库（`A` 级），`FAIL` 自动降级并失效热缓存 |
 | `library_status` | 查看本地精选库 `A/B/C/D` 分布、二级学科覆盖、编码器后端（多语种 E5 / BGE / BM25）与在线配置状态 |
 
@@ -128,7 +128,7 @@ SkillGuard 并非要替代包管理器、在线文档引擎或企业级 CI 扫�
 .\scripts\install.ps1 -Target antigravity -BootstrapModels
 ```
 ```bash
-# 下载可选离线语义模型与 CC-CEDICT 词典（不装也可走内置 BM25 运行）
+# 下载可选离线语义模型与 CC-CEDICT 词典（仅限完整源码仓 checkout 运行，不包含在 wheel 中）
 python scripts/bootstrap_models.py --profile standard
 # 或原生中英多语种模型 multilingual-e5-small
 python scripts/bootstrap_models.py --profile multilingual --onnx
@@ -143,13 +143,13 @@ skillguard resolve "使用 scanpy 进行单细胞 RNA 测序聚类分析" --onli
 - `SKILLGUARD_HOME`：自定义本地库、隔离区与缓存目录（默认 `~/.skillguard`）
 - `SKILLGUARD_EXTRA_DIRS`：挂载只读扩展 Skill 目录（Windows 用 `;` 分隔，Linux/macOS 用 `:` 分隔）
 - `SKILLGUARD_MAX_CACHE_MB`：`http_cache` / `git_cache` / `quarantine` 磁盘缓存总配额上限（单位 MB，默认 `50`，超限按 LRU 自动裁剪至 80% 水位线）
-- `SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC`：仅在可信环境中显式设为 `1` 时，才允许在无 Docker 时回退为非沙盒宿主机 `subprocess` 执行
+- `SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC`：仅在直接 Python API 以 `caller_context="mcp"` 且显式传入 `allow_host_subprocess=True` 时作为第二道环境变量锁使用（单独设置该变量**不会**启用宿主机执行，也**不会**覆盖 MCP 的硬编码 `allow_host_subprocess=False`）
 - `GITHUB_TOKEN` / `GH_TOKEN` / `SKILLGUARD_GITHUB_TOKEN`：提升 GitHub API 限额
 - `SKILLGUARD_LLM_API_KEY`（或 `OPENAI_API_KEY`）+ `SKILLGUARD_LLM_BASE_URL` + `SKILLGUARD_LLM_MODEL`：可选轻量 LLM 任务扩词
 
 ### 安全模型与边界说明（Security Model & Boundaries）
-- **静态前哨拦截层（始终开启）**：在任何第三方内容进入 LLM 上下文前，执行不可见 Unicode 审计、Python 有界 AST 常量折叠（字符串拼接 / f-string / `join` / `[::-1]` / base64 / 无副作用字符串方法 / 常量容器下标 / 常量列表循环 + 动态导入链/解码入参/动态环境变量出站兜底）、三维凭证外泄信任校验（Tier 1 基建密钥禁止文档免责；Tier 2 业务密钥须匹配官方域名并在 `SKILL.md` 说明）、多行 Shell 续行折叠与有界变量展开以及包级跨文件最严联合定级（`worst(SKILL.md, *scripts)`）。静态启发式可高效拦截常见投毒与编码混淆，但无法对任意图灵完备混淆提供形式化证明级免疫（针对 URL 主机名的 Unicode 同形字/Punycode 混淆检测计划于 `v1.4.4` 专项补齐）。
-- **动态沙盒隔离层（真实 OS 隔离需 Docker）**：真正的无网/只读容器与权限隔离依赖宿主运行 Docker 守护进程（`--network=none`、`--read-only`、`--cap-drop=ALL`、`--security-opt=no-new-privileges:true`、`--user 65534:65534`、`--pids-limit=64`、`--memory=256m`、`--cpus=1`、`--tmpfs /tmp:rw,noexec,nosuid,size=64m`）。无 Docker 时 `verify_skill_sandbox` 默认严格 **Fail-Closed**（返回 `STATIC_ONLY_NO_DOCKER` / `isolation_level="static_only"`）；显式传入 CLI `--allow-host-subprocess` 或设置 `SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC=1` 属于非 OS 沙盒的宿主机放行，并在输出中明确标注 `unsandboxed_host_subprocess`。
+- **静态前哨拦截层（始终开启）**：在任何第三方内容进入 LLM 上下文前，执行不可见 Unicode 审计、**URL 主机名同形字与 Punycode 欺骗检测**（仅扫主机名，不误伤正文/公式希腊字母）、**低误报技能名拼写仿冒与越权官方宣称检测**（干净包封顶 `C` 级并降权，叠加风险行为升级 `D` 级拦截）、Python 有界 AST 常量折叠（有界别名/作用域追踪、6 层 Shell 包装剥离、共享预算 `python -c` 递归扫描、静态 `python_os_shell_recon` 封顶 `C` 级、字符串拼接 / f-string / `join` / `[::-1]` / base64 / 无副作用字符串方法 / 常量容器下标 + 动态导入链/解码入参/动态环境变量出站兜底）、共享 Markdown 块解析与被引用 `references/*.txt` 审计、线性零依赖光栅图片结构校验（主动 `.svg` 阻断判 `D` 且保持 `manifest_complete=True`，静态 `.svg` 放行）、三维凭证外泄信任校验（Tier 1 基建密钥禁止文档免责；Tier 2 业务密钥须匹配官方域名并在 `SKILL.md` 说明）、多行 Shell 续行折叠与有界变量展开以及包级跨文件最严联合定级（`worst(SKILL.md, *scripts)`）。静态启发式可高效拦截常见投毒与编码混淆，但无法对任意图灵完备混淆提供形式化证明级免疫。漏洞披露与支持范围详见 [`SECURITY.md`](SECURITY.md)。
+- **动态沙盒隔离层（真实 OS 隔离需 Docker）**：真正的无网/只读容器与权限隔离依赖宿主运行 Docker 守护进程（`--network=none`、`--read-only`、`--cap-drop=ALL`、`--security-opt=no-new-privileges:true`、`--user 65534:65534`、`--pids-limit=64`、`--memory=256m`、`--cpus=1`、`--tmpfs /tmp:rw,noexec,nosuid,size=64m`）。无 Docker 时 `verify_skill_sandbox` 默认严格 **Fail-Closed**（返回 `STATIC_ONLY_NO_DOCKER` / `isolation_level="static_only"`）；MCP 入口硬编码 `allow_host_subprocess=False`；CLI 需显式传入 `--allow-host-subprocess`；直接 Python API 需显式 `allow_host_subprocess=True`（当 `caller_context="mcp"` 时还须同时设置 `SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC=1`；单独设置环境变量不会启用宿主机执行）。放行运行在输出中明确标注 `unsandboxed_host_subprocess`。
 
 ---
 

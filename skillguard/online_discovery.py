@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import contextlib
 import gzip
+import hashlib
 import io
 import json
 import math
@@ -14,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -28,6 +31,17 @@ from .bilingual_dict import (
     translate_zh_to_english_query,
 )
 from .engine import assess_skill
+from .integrity import (
+    atomic_replace_directory_with_provenance,
+    build_package_manifest,
+    extract_logical_skill_name,
+    file_lock,
+    get_unverified_display_metadata,
+    get_verified_provenance,
+    is_valid_sha256_hex,
+    normalized_lock_key,
+    validate_ancestor_chain,
+)
 from .http_client import DiskHTTPCache
 from .llm_refiner import refine_search_queries
 from .paths import enforce_cache_quota
@@ -634,7 +648,9 @@ class OnlineSkillSearcher:
         if ca_file and Path(ca_file).is_file():
             git_cfg = ["-c", "http.sslBackend=openssl", "-c", f"http.sslCAInfo={ca_file}"]
 
-        repo_cache = self.quarantine_dir.parent / "git_cache" / _safe_slug(f"{owner}__{repo}__{branch}")
+        repo_hash = hashlib.sha256(f"{owner}/{repo}@{branch}".encode("utf-8")).hexdigest()[:8]
+        repo_cache_prefix = _safe_slug(f"{owner}__{repo}__{branch}")[:86].rstrip("_") or "repo"
+        repo_cache = self.quarantine_dir.parent / "git_cache" / f"{repo_cache_prefix}__{repo_hash}"
         lock_key = f"git:{owner}/{repo}@{branch}"
         with self._archive_locks_guard:
             lock = self._archive_locks.setdefault(lock_key, threading.Lock())
@@ -751,117 +767,189 @@ class OnlineSkillSearcher:
         if "SKILL.md" not in skill_files:
             return None
 
-        slug = _safe_slug(f"{owner}__{repo}__{PurePosixPath(norm_prefix).name if norm_prefix else repo}")
-        dest_root = self.quarantine_dir / slug
-        dest_root.mkdir(parents=True, exist_ok=True)
+        path_hash = hashlib.sha256(f"{owner}/{repo}@{branch}:{norm_prefix}".encode("utf-8")).hexdigest()[:8]
+        logical_name = PurePosixPath(norm_prefix).name if norm_prefix else repo
+        readable_prefix = _safe_slug(f"{owner}__{repo}__{logical_name}")[:86].rstrip("_") or "skill"
+        slug = f"{readable_prefix}__{path_hash}"
+        final_dest_root = self.quarantine_dir / slug
+        state_dir = self.quarantine_dir.parent / "state"
 
-        prov_path = dest_root / ".skillguard_provenance.json"
         now_unix = int(time.time())
-        if not self._custom_http and prov_path.is_file() and (dest_root / "SKILL.md").is_file():
+        if not self._custom_http and (final_dest_root / "SKILL.md").is_file():
             try:
-                old_prov = json.loads(prov_path.read_text(encoding="utf-8"))
+                cur_man = build_package_manifest(final_dest_root, strict=False)["manifest_sha256"]
+                old_prov = (
+                    get_verified_provenance(state_dir, "quarantine", slug, current_manifest_sha256=cur_man)
+                    if is_valid_sha256_hex(cur_man)
+                    else None
+                )
                 if (
-                    old_prov.get("source_repo") == f"{owner}/{repo}"
+                    old_prov is not None
+                    and old_prov.get("source_repo") == f"{owner}/{repo}"
                     and old_prov.get("branch") == branch
                     and old_prov.get("skill_prefix") == norm_prefix
                     and (now_unix - int(old_prov.get("fetched_at_unix") or 0)) < _PROVENANCE_TTL_SECONDS
                 ):
-                    return dest_root
+                    return final_dest_root
             except (OSError, ValueError):
                 pass
 
+        validate_ancestor_chain(self.quarantine_dir)
+        active_stage: Path | None = None
+        stage_lock_stack: contextlib.ExitStack | None = None
+        skipped_files: list[str] = []
         downloaded = 0
-        if not self._custom_http and len(skill_files) >= 3:
-            downloaded = self._download_skill_from_codeload(owner, repo, branch, norm_prefix, dest_root)
-        if downloaded == 0 and not self._custom_http and norm_prefix and len(skill_files) >= 3:
-            downloaded = self._download_skill_from_git_sparse(owner, repo, branch, norm_prefix, dest_root)
 
-        if downloaded == 0:
-            def _fetch_one(rel: str) -> tuple[str, bytes] | None:
-                raw_path = f"{prefix_slash}{rel}"
-                url = f"https://raw.githubusercontent.com/{owner}/{repo}/{urllib.parse.quote(branch)}/{urllib.parse.quote(raw_path)}"
-                blob: bytes | None = None
-                try:
-                    blob = self._http_get_bytes(url)
-                except Exception:
-                    if not self._custom_http and self._disk_cache is not None:
-                        api_url = (
-                            f"https://api.github.com/repos/{owner}/{repo}/contents/{urllib.parse.quote(raw_path)}"
-                            f"?ref={urllib.parse.quote(branch)}"
-                        )
-                        hdrs = {**self._headers(), "Accept": "application/vnd.github.raw+json"}
-                        try:
-                            blob = self._disk_cache.get_bytes(
-                                api_url,
-                                headers=hdrs,
-                                timeout=self.timeout,
-                                ttl_seconds=43_200,
-                                max_bytes=_MAX_BYTES_PER_FILE + 1,
-                            )
-                        except Exception:
-                            blob = None
-                if blob is None or len(blob) > _MAX_BYTES_PER_FILE:
-                    return None
-                return rel, blob
+        def _drop_active_stage() -> None:
+            nonlocal active_stage, stage_lock_stack
+            try:
+                if active_stage is not None and active_stage.exists():
+                    shutil.rmtree(active_stage, ignore_errors=True)
+            finally:
+                active_stage = None
+                if stage_lock_stack is not None:
+                    stage_lock_stack.close()
+                    stage_lock_stack = None
 
-            prefetched: dict[str, bytes] = {}
-            md_res = _fetch_one("SKILL.md")
-            if md_res is None or not md_res[1].strip():
-                shutil.rmtree(dest_root, ignore_errors=True)
-                return None
-            prefetched["SKILL.md"] = md_res[1]
-            doc_text = md_res[1].decode("utf-8", errors="ignore")
+        def _open_stage() -> Path:
+            nonlocal active_stage, stage_lock_stack
+            st = Path(tempfile.mkdtemp(prefix=f".stage_{slug}_", dir=str(self.quarantine_dir)))
+            active_stage = st
+            stack = contextlib.ExitStack()
+            try:
+                stack.enter_context(file_lock(state_dir / "locks" / f"stage_{normalized_lock_key(st)}.lock"))
+            except Exception:
+                stack.close()
+                raise
+            stage_lock_stack = stack
+            return st
 
-            selected_files = prioritize_skill_files(skill_files, doc_text=doc_text, cap=_MAX_FILES_PER_SKILL)
-            to_fetch = [r for r in selected_files if r != "SKILL.md"]
-
-            aux_results: dict[str, tuple[str, bytes] | None] = {}
-            if to_fetch:
-                if len(to_fetch) <= 1 or self._custom_http:
-                    for rel in to_fetch:
-                        aux_results[rel] = _fetch_one(rel)
+        try:
+            if not self._custom_http and len(skill_files) >= 3:
+                st = _open_stage()
+                cnt = self._download_skill_from_codeload(owner, repo, branch, norm_prefix, st)
+                if cnt > 0 and (st / "SKILL.md").is_file():
+                    downloaded = cnt
                 else:
-                    with ThreadPoolExecutor(max_workers=min(4, len(to_fetch))) as pool:
-                        for rel, res in zip(to_fetch, pool.map(_fetch_one, to_fetch)):
-                            aux_results[rel] = res
+                    _drop_active_stage()
 
-            skipped_files = [rel for rel, res in aux_results.items() if res is None]
-            if skipped_files:
-                print(
-                    f"[skillguard] partial_fetch for {owner}/{repo}/{norm_prefix or '.'}: "
-                    f"kept SKILL.md, skipped {len(skipped_files)} aux file(s)",
-                    file=sys.stderr,
-                )
+            if active_stage is None and not self._custom_http and norm_prefix and len(skill_files) >= 3:
+                st = _open_stage()
+                cnt = self._download_skill_from_git_sparse(owner, repo, branch, norm_prefix, st)
+                if cnt > 0 and (st / "SKILL.md").is_file():
+                    downloaded = cnt
+                else:
+                    _drop_active_stage()
 
-            results: list[tuple[str, bytes]] = [("SKILL.md", prefetched["SKILL.md"])]
-            results.extend(res for res in aux_results.values() if res is not None)
+            if active_stage is None:
+                st = _open_stage()
 
-            dest_resolved = dest_root.resolve()
-            for rel, blob in results:
-                out_path = (dest_root / rel).resolve()
-                if not out_path.is_relative_to(dest_resolved):
-                    continue
-                out_path.parent.mkdir(parents=True, exist_ok=True)
-                out_path.write_bytes(blob)
-                downloaded += 1
+                def _fetch_one(rel: str) -> tuple[str, bytes] | None:
+                    raw_path = f"{prefix_slash}{rel}"
+                    url = f"https://raw.githubusercontent.com/{owner}/{repo}/{urllib.parse.quote(branch)}/{urllib.parse.quote(raw_path)}"
+                    blob: bytes | None = None
+                    try:
+                        blob = self._http_get_bytes(url)
+                    except Exception:
+                        if not self._custom_http and self._disk_cache is not None:
+                            api_url = (
+                                f"https://api.github.com/repos/{owner}/{repo}/contents/{urllib.parse.quote(raw_path)}"
+                                f"?ref={urllib.parse.quote(branch)}"
+                            )
+                            hdrs = {**self._headers(), "Accept": "application/vnd.github.raw+json"}
+                            try:
+                                blob = self._disk_cache.get_bytes(
+                                    api_url,
+                                    headers=hdrs,
+                                    timeout=self.timeout,
+                                    ttl_seconds=43_200,
+                                    max_bytes=_MAX_BYTES_PER_FILE + 1,
+                                )
+                            except Exception:
+                                blob = None
+                    if blob is None or len(blob) > _MAX_BYTES_PER_FILE:
+                        return None
+                    return rel, blob
 
-        if not (dest_root / "SKILL.md").is_file() or downloaded == 0:
-            shutil.rmtree(dest_root, ignore_errors=True)
-            return None
+                md_res = _fetch_one("SKILL.md")
+                if md_res is None or not md_res[1].strip():
+                    _drop_active_stage()
+                    return None
+                doc_text = md_res[1].decode("utf-8", errors="ignore")
 
-        partial_fetch = bool(locals().get("skipped_files"))
-        prov = {
-            "source_repo": f"{owner}/{repo}",
-            "branch": branch,
-            "skill_prefix": norm_prefix,
-            "source_url": f"https://github.com/{owner}/{repo}/tree/{branch}/{norm_prefix}".rstrip("/"),
-            "downloaded_files": downloaded,
-            "partial_fetch": partial_fetch,
-            "skipped_files": list(locals().get("skipped_files") or []),
-            "fetched_at_unix": now_unix,
-        }
-        prov_path.write_text(json.dumps(prov, indent=2), encoding="utf-8")
-        return dest_root
+                selected_files = prioritize_skill_files(skill_files, doc_text=doc_text, cap=_MAX_FILES_PER_SKILL)
+                to_fetch = [r for r in selected_files if r != "SKILL.md"]
+
+                aux_results: dict[str, tuple[str, bytes] | None] = {}
+                if to_fetch:
+                    if len(to_fetch) <= 1 or self._custom_http:
+                        for rel in to_fetch:
+                            aux_results[rel] = _fetch_one(rel)
+                    else:
+                        with ThreadPoolExecutor(max_workers=min(4, len(to_fetch))) as pool:
+                            for rel, res in zip(to_fetch, pool.map(_fetch_one, to_fetch)):
+                                aux_results[rel] = res
+
+                skipped_files = [rel for rel, res in aux_results.items() if res is None]
+                if skipped_files:
+                    print(
+                        f"[skillguard] partial_fetch for {owner}/{repo}/{norm_prefix or '.'}: "
+                        f"kept SKILL.md, skipped {len(skipped_files)} aux file(s)",
+                        file=sys.stderr,
+                    )
+
+                results: list[tuple[str, bytes]] = [("SKILL.md", md_res[1])]
+                results.extend(res for res in aux_results.values() if res is not None)
+
+                dest_resolved = active_stage.resolve()
+                for rel, blob in results:
+                    out_path = (active_stage / rel).resolve()
+                    if not out_path.is_relative_to(dest_resolved):
+                        continue
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    out_path.write_bytes(blob)
+                    downloaded += 1
+
+            if active_stage is None or not (active_stage / "SKILL.md").is_file() or downloaded == 0:
+                return None
+
+            staged_man = build_package_manifest(active_stage, strict=True)
+            man_sha = staged_man["manifest_sha256"]
+            prov_entry = (
+                {
+                    "source_repo": f"{owner}/{repo}",
+                    "source_owner": owner.casefold(),
+                    "branch": branch,
+                    "skill_prefix": norm_prefix,
+                    "logical_name": logical_name,
+                    "source_url": f"https://github.com/{owner}/{repo}/tree/{branch}/{norm_prefix}".rstrip("/"),
+                    "verified_manifest_sha256": man_sha,
+                    "downloaded_files": downloaded,
+                    "partial_fetch": bool(skipped_files),
+                    "skipped_files": list(skipped_files),
+                    "fetched_at_unix": now_unix,
+                    "source_kind": "online_github",
+                }
+                if is_valid_sha256_hex(man_sha)
+                else None
+            )
+            atomic_replace_directory_with_provenance(
+                active_stage,
+                final_dest_root,
+                state_dir=state_dir,
+                root_id="quarantine",
+                rel_path=slug,
+                provenance_entry=prov_entry,
+                lock_path=state_dir / "locks" / f"swap_{normalized_lock_key(final_dest_root)}.lock",
+            )
+            active_stage = None
+        finally:
+            if active_stage is not None and active_stage.exists():
+                shutil.rmtree(active_stage, ignore_errors=True)
+            if stage_lock_stack is not None:
+                stage_lock_stack.close()
+                stage_lock_stack = None
+        return final_dest_root
 
     def _scan_repo_skills_zero_quota(
         self,
@@ -1018,8 +1106,166 @@ class OnlineSkillSearcher:
                 synthetic_tree = [{"type": "blob", "path": f"{prefix_slash}{r}", "size": 1} for r in rel_files]
                 scored.append((score, owner, repo, branch, prefix, synthetic_tree))
 
-        scored.sort(key=lambda x: (-x[0], _prefix_priority(x[4]), x[1], x[2]))
+        scored.sort(key=lambda x: (-round(float(x[0]), 6), _prefix_priority(x[4]), x[1].casefold(), x[2].casefold(), x[4].casefold()))
         return scored[:max_hits]
+
+    def search_offline_snapshot(
+        self,
+        task: str,
+        *,
+        keywords: tuple[str, ...] = (),
+        max_candidates: int = 5,
+    ) -> dict:
+        """Pure-offline zero-network metadata discovery over the bundled compressed public skill index."""
+        core_tokens, alias_tokens = _extract_query_components(task, keywords)
+        base_queries = build_github_queries(task, keywords)
+        q_terms = {
+            w
+            for q in base_queries
+            for w in _split_subtokens(q)
+            if w not in _EN_STOP and _has_alpha_and_not_pure_number(w)
+        } | set(core_tokens)
+        alias_set = set(alias_tokens)
+        primary_anchors = sorted({
+            t
+            for t in core_tokens
+            if t not in _GENERIC_TECH_TERMS and t not in _SECONDARY_FRAMEWORK_TERMS and _has_alpha_and_not_pure_number(t)
+        })
+        anchor_terms = (q_terms - _GENERIC_TECH_TERMS - _SECONDARY_FRAMEWORK_TERMS) | set(primary_anchors)
+        snapshot = self._load_public_index()
+        if snapshot is None:
+            return {
+                "abstained": True,
+                "abstention_reason": "offline_snapshot_unavailable",
+                "candidates": [],
+                "source_origin": "offline_snapshot",
+            }
+        has_excel_anchor = any(a.casefold() == "excel" for a in primary_anchors)
+        snap_df: Counter[str] = Counter()
+        # Deterministic anchor ordering by exact leaf presence + doc frequency
+        snap_skills = list(snapshot.get("skills") or [])
+        if primary_anchors:
+            snap_exact_leaves: set[str] = set()
+            for e in snap_skills:
+                lf = (PurePosixPath(str(e.get("prefix") or "")).name or str(e.get("name") or "")).casefold()
+                if lf:
+                    snap_exact_leaves.add(lf)
+                    snap_exact_leaves.update(pt for pt in _split_subtokens(lf) if len(pt) >= 3)
+                body_tok = set(_split_subtokens(f"{e.get('name', '')} {lf} {e.get('description', '')}"))
+                for bt in body_tok:
+                    snap_df[bt] += 1
+            primary_anchors = sorted(
+                primary_anchors,
+                key=lambda a: (
+                    (a.casefold() not in snap_exact_leaves) and not (a.casefold() == "excel" and "xlsx" in snap_exact_leaves),
+                    snap_df.get("xlsx" if a.casefold() == "excel" else a.casefold(), 10**6),
+                    a.casefold(),
+                ),
+            )
+        snap_alias_set = set(alias_set) | ({"xlsx"} if has_excel_anchor else set())
+        snap_anchor_terms = set(anchor_terms) | ({"xlsx"} if has_excel_anchor else set())
+        hits = self._search_public_index(
+            snapshot,
+            q_terms,
+            snap_alias_set,
+            anchor_terms=snap_anchor_terms,
+            primary_anchors=primary_anchors,
+            max_hits=max_candidates,
+        )
+        # Strict entity alignment gate: never force-return unrelated snapshot entries when strong anchors miss
+        meta_by_key = {
+            (str(e.get("owner", "")), str(e.get("repo", "")), str(e.get("prefix") or "")): e
+            for e in snap_skills
+        }
+        candidates: list[dict] = []
+        for score, owner, repo, branch, pref, _tree in hits:
+            entry = meta_by_key.get((owner, repo, pref), {})
+            leaf = PurePosixPath(pref).name if pref else repo
+            exact_name_cf = str(entry.get("name") or leaf).casefold()
+            leaf_cf = leaf.casefold()
+            is_exact_xlsx = exact_name_cf == "xlsx" or leaf_cf == "xlsx"
+            hay_text = " ".join([
+                str(entry.get("name") or leaf),
+                leaf,
+                owner,
+                repo,
+                str(entry.get("description") or ""),
+                " ".join(entry.get("headings") or []),
+            ])
+            cand_toks = set(_split_subtokens(hay_text))
+            cand_stems = {_light_en_stem(t) for t in cand_toks}
+            if primary_anchors:
+                matched = [
+                    a.casefold()
+                    for a in primary_anchors
+                    if (
+                        (a.casefold() == "excel" and is_exact_xlsx)
+                        or (len(a) <= 3 and a.casefold() in cand_toks)
+                        or (len(a) > 3 and (a.casefold() in cand_toks or _light_en_stem(a.casefold()) in cand_stems))
+                    )
+                ]
+                # Reject mixed queries containing any unsupported explicit primary entity (including alphanumeric short tokens like k8s)
+                if has_excel_anchor and matched:
+                    _excel_domain_modifiers = frozenset({
+                        "pivot", "table", "tables", "chart", "charts", "formula", "formulas",
+                        "workbook", "worksheet", "column", "columns", "row", "rows", "filter",
+                        "sort", "merge", "summary", "summarize", "report", "convert", "export",
+                        "import", "parse", "read", "write", "edit", "format", "style", "clean",
+                        "analyze", "analysis", "stats", "statistics", "vlookup", "dashboard",
+                        "calc", "calculate", "macro", "macros", "spreadsheet", "spreadsheets",
+                        "sheet", "sheets", "xlsx", "xls", "csv", "tsv", "data",
+                    })
+                    other_explicit = [
+                        a.casefold()
+                        for a in primary_anchors
+                        if a.casefold() != "excel"
+                        and a.casefold() not in _excel_domain_modifiers
+                        and (
+                            len(a) > 3
+                            or (len(a) >= 2 and any(c.isalpha() for c in a) and any(c.isdigit() for c in a))
+                        )
+                    ]
+                    if other_explicit and any(
+                        snap_df.get(o, 0) == 0 and not any(_light_en_stem(o) == _light_en_stem(t) for t in snap_df)
+                        for o in other_explicit
+                    ):
+                        continue
+                long_anchors = [a.casefold() for a in primary_anchors if len(a) > 3]
+                if not matched or (long_anchors and all(len(m) <= 3 for m in matched)):
+                    continue
+            rel_prefix = pref.strip("/")
+            source_url = (
+                f"https://github.com/{owner}/{repo}/tree/{branch}/{rel_prefix}"
+                if rel_prefix
+                else f"https://github.com/{owner}/{repo}/tree/{branch}"
+            )
+            candidates.append({
+                "name": str(entry.get("name") or leaf),
+                "owner": owner,
+                "repo": repo,
+                "branch": branch,
+                "prefix": rel_prefix,
+                "description": str(entry.get("description") or ""),
+                "source_url": source_url,
+                "score": round(float(score), 6),
+                "source_origin": "offline_snapshot",
+                "requires_fetch": True,
+                "audited_body_available": False,
+            })
+        candidates.sort(key=lambda c: (-round(float(c["score"]), 6), c["owner"].casefold(), c["repo"].casefold(), c["prefix"].casefold()))
+        if not candidates:
+            return {
+                "abstained": True,
+                "abstention_reason": "no_domain_entity_match" if primary_anchors else "no_offline_snapshot_match",
+                "candidates": [],
+                "source_origin": "offline_snapshot",
+            }
+        return {
+            "abstained": False,
+            "abstention_reason": None,
+            "candidates": candidates,
+            "source_origin": "offline_snapshot",
+        }
 
     def fetch_github_repo_skills(
         self,
@@ -1062,11 +1308,40 @@ class OnlineSkillSearcher:
             if local_dir is None:
                 return None
             try:
-                rep = assess_skill(local_dir, package_path=local_dir.name)
+                is_quarantine_slug = local_dir.parent.resolve() == self.quarantine_dir.resolve()
+            except OSError:
+                is_quarantine_slug = False
+            try:
+                cur_man_obj = build_package_manifest(local_dir, strict=False, include_bytes_snapshot=True)
+                cur_man = cur_man_obj["manifest_sha256"]
+                state_dir = self.quarantine_dir.parent / "state"
+                prov = (
+                    get_verified_provenance(state_dir, "quarantine", local_dir.name, current_manifest_sha256=cur_man)
+                    if is_valid_sha256_hex(cur_man)
+                    else None
+                )
+                disp = get_unverified_display_metadata(state_dir, "quarantine", local_dir.name) if prov is None else None
+                log_name = (
+                    (prov.get("logical_name") if prov else None)
+                    or (disp.get("logical_name") if disp else None)
+                    or (PurePosixPath(pref).name if (is_quarantine_slug and pref) else (repo if is_quarantine_slug else local_dir.name))
+                )
+                ver_owner = prov.get("source_owner") if prov else None
+                rep = assess_skill(
+                    local_dir,
+                    package_path=local_dir.name,
+                    logical_name=log_name,
+                    source_url=f"https://github.com/{owner}/{repo}",
+                    verified_source_owner=ver_owner,
+                    precomputed_manifest=cur_man_obj,
+                )
             except Exception as exc:
                 return {"path": local_dir.name, "error": str(exc)}
             return {
                 "path": local_dir.name,
+                "dir_name": local_dir.name,
+                "logical_name": log_name,
+                "repo_slug": f"{owner}/{repo}",
                 "abs_path": str(local_dir.resolve()),
                 "source_url": f"https://github.com/{owner}/{repo}/tree/{branch}/{pref}".rstrip("/"),
                 "assessment": rep,
@@ -1126,13 +1401,17 @@ class OnlineSkillSearcher:
                 body_tok = set(_split_subtokens(f"{e.get('name', '')} {lf} {e.get('description', '')}"))
                 for bt in body_tok:
                     snap_df[bt] += 1
-            primary_anchors = sorted(
-                primary_anchors,
-                key=lambda a: (
-                    a.casefold() not in snap_exact_leaves,
-                    snap_df.get(a.casefold(), 10**6),
-                ),
-            )
+            primary_anchors = [
+                a
+                for _, a in sorted(
+                    enumerate(primary_anchors),
+                    key=lambda item: (
+                        item[1].casefold() not in snap_exact_leaves,
+                        snap_df.get(item[1].casefold(), 10**6),
+                        item[0],
+                    ),
+                )
+            ]
         if snapshot is not None:
             snapshot_hubs = {str(h) for h in snapshot.get("hubs", ())}
             snap_hits = self._search_public_index(
@@ -1453,12 +1732,40 @@ class OnlineSkillSearcher:
             if local_dir is None:
                 return None, None
             try:
-                rep = assess_skill(local_dir, package_path=local_dir.name)
+                is_quarantine_slug = local_dir.parent.resolve() == self.quarantine_dir.resolve()
+            except OSError:
+                is_quarantine_slug = False
+            try:
+                cur_man_obj = build_package_manifest(local_dir, strict=False, include_bytes_snapshot=True)
+                cur_man = cur_man_obj["manifest_sha256"]
+                state_dir = self.quarantine_dir.parent / "state"
+                prov = (
+                    get_verified_provenance(state_dir, "quarantine", local_dir.name, current_manifest_sha256=cur_man)
+                    if is_valid_sha256_hex(cur_man)
+                    else None
+                )
+                disp = get_unverified_display_metadata(state_dir, "quarantine", local_dir.name) if prov is None else None
+                log_name = (
+                    (prov.get("logical_name") if prov else None)
+                    or (disp.get("logical_name") if disp else None)
+                    or (PurePosixPath(pref).name if (is_quarantine_slug and pref) else (repo if is_quarantine_slug else local_dir.name))
+                )
+                ver_owner = prov.get("source_owner") if prov else None
+                rep = assess_skill(
+                    local_dir,
+                    package_path=local_dir.name,
+                    logical_name=log_name,
+                    source_url=f"https://github.com/{owner}/{repo}",
+                    verified_source_owner=ver_owner,
+                    precomputed_manifest=cur_man_obj,
+                )
             except Exception as exc:
                 return None, f"{owner}/{repo}/{pref}: {exc}"
             snap_meta = snap_meta_by_key.get((owner, repo, pref))
             return {
                 "path": local_dir.name,
+                "dir_name": local_dir.name,
+                "logical_name": log_name,
                 "abs_path": str(local_dir.resolve()),
                 "source_url": f"https://github.com/{owner}/{repo}/tree/{branch}/{pref}".rstrip("/"),
                 "repo_slug": f"{owner}/{repo}",
@@ -1487,7 +1794,8 @@ class OnlineSkillSearcher:
                 return True
             assess = pkg.get("assessment", {})
             hay = " ".join([
-                str(pkg.get("path", "")),
+                str(pkg.get("logical_name") or extract_logical_skill_name(pkg.get("path", ""), managed_slug=True)),
+                str(pkg.get("repo_slug", "")),
                 str(pkg.get("source_url", "")),
                 str(assess.get("name", "")),
                 str(assess.get("declared_tags", {}).get("purpose", "")),
@@ -1528,7 +1836,11 @@ class OnlineSkillSearcher:
         exact_quarantined = any(
             primary_anchors
             and (p["assessment"]["quality_tier"] == "D" or bool(p["assessment"]["review_reasons"]))
-            and p["path"].rsplit("__", 1)[-1].casefold() == primary_anchors[0]
+            and extract_logical_skill_name(
+                p["path"],
+                explicit_name=p.get("logical_name"),
+                managed_slug=True,
+            ).casefold() == primary_anchors[0]
             for p in downloaded_pkgs
         )
         primary_snap_quarantined_early = any(
@@ -1677,7 +1989,19 @@ class OnlineSkillSearcher:
                 meta = by_path.get(c["path"], {})
                 c["abs_path"] = meta.get("abs_path")
                 c["source_url"] = meta.get("source_url")
+                c["logical_name"] = meta.get("logical_name") or extract_logical_skill_name(c["path"], managed_slug=True)
+                c["repo_slug"] = meta.get("repo_slug") or ""
                 c["assessment"] = meta.get("assessment")
+                if (c.get("assessment") or {}).get("impersonation_findings"):
+                    c["score"] = round(float(c.get("score") or 0.0) * 0.55, 5)
+        ranked["shortlist"].sort(
+            key=lambda item: (
+                -round(float(item.get("score") or 0.0), 6),
+                item.get("quality_tier", "Z"),
+                str(item.get("logical_name") or item.get("path") or "").casefold(),
+                str(item.get("path") or ""),
+            )
+        )
 
         post_veto_reason: str | None = None
         if primary_anchors and ranked["shortlist"]:
@@ -1686,7 +2010,8 @@ class OnlineSkillSearcher:
                 assess = c.get("assessment") or {}
                 ctx_p = assess.get("context_profile") or {}
                 hay_text = " ".join([
-                    str(c.get("path", "")),
+                    str(c.get("logical_name") or extract_logical_skill_name(c.get("path", ""), managed_slug=True)),
+                    str(c.get("repo_slug", "")),
                     str(c.get("source_url", "")),
                     str(assess.get("name", "")),
                     str((assess.get("declared_tags") or {}).get("purpose", "")),

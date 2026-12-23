@@ -47,6 +47,7 @@ def grade_intrinsic_quality(report: dict, empirical_eval: dict | None = None) ->
     review_reasons = list(report.get("review_reasons") or [])
     spec_warnings = list(report.get("spec_warnings") or [])
     risk_abstentions = list(report.get("risk_abstentions") or [])
+    impersonation_findings = list(report.get("impersonation_findings") or [])
     caps = set(report.get("evidence_capabilities") or report.get("capability_tags") or [])
     ctx = report.get("context_profile") or {}
 
@@ -105,16 +106,21 @@ def grade_intrinsic_quality(report: dict, empirical_eval: dict | None = None) ->
 
     # Rule 1: Red-light blocking defects or severe empirical regression -> D
     severe_emp_fail = bool(empirical_eval and emp_verdict == "FAIL" and emp_delta is not None and emp_delta < -2.0)
-    if review_reasons or severe_emp_fail:
+    non_blocking_budget_reasons = [r for r in review_reasons if r.startswith("ast_budget_truncated:")]
+    blocking_review_reasons = [r for r in review_reasons if not r.startswith("ast_budget_truncated:")]
+    if blocking_review_reasons or severe_emp_fail:
         tier = "D"
-        if review_reasons:
+        if blocking_review_reasons:
             demotion_reasons.append("blocking_static_or_security_defect")
-            for r in review_reasons[:4]:
+            for r in blocking_review_reasons[:4]:
                 if r not in demotion_reasons:
                     demotion_reasons.append(r)
         if severe_emp_fail:
             demotion_reasons.append("severe_empirical_regression")
     else:
+        for r in non_blocking_budget_reasons:
+            if r not in demotion_reasons:
+                demotion_reasons.append(r)
         # Rule 2: Empirical FAIL or non-positive task gain -> downgrade to C
         emp_no_gain = bool(
             empirical_eval
@@ -124,10 +130,37 @@ def grade_intrinsic_quality(report: dict, empirical_eval: dict | None = None) ->
             demotion_reasons.append("empirical_no_positive_task_gain")
 
         # Rule 3: Yellow-light fragility & anti-fluff checks -> C
+        code_risk_findings = list(report.get("code_risk_findings") or [])
+        has_malformed_punycode = any(
+            f.get("rule") == "url_hostname_malformed_punycode" and not f.get("blocking", False)
+            for f in code_risk_findings
+        )
+        has_dynamic_compile = any(
+            f.get("rule") == "python_dynamic_compile_exec" and not f.get("blocking", False)
+            for f in code_risk_findings
+        )
+        has_shell_recon = any(
+            f.get("rule") == "python_os_shell_recon" and not f.get("blocking", False)
+            for f in code_risk_findings
+        )
+        has_ast_budget_truncated = any(
+            f.get("rule") == "ast_analysis_budget_truncated" and not f.get("blocking", False)
+            for f in code_risk_findings
+        )
         if spec_warnings:
             demotion_reasons.append("spec_warnings_fragility")
+        if has_malformed_punycode:
+            demotion_reasons.append("url_hostname_malformed_punycode")
+        if has_dynamic_compile:
+            demotion_reasons.append("python_dynamic_compile_exec")
+        if has_shell_recon:
+            demotion_reasons.append("python_os_shell_recon")
+        if has_ast_budget_truncated:
+            demotion_reasons.append("ast_analysis_budget_truncated")
         if risk_abstentions:
             demotion_reasons.append("ambiguous_authority_boundary")
+        if any(not f.get("blocking", False) for f in impersonation_findings):
+            demotion_reasons.append("suspected_brand_impersonation")
         if not hard_artifacts and not has_operational_examples:
             demotion_reasons.append("ungrounded_pure_prose_no_code_or_artifacts")
         if not hard_artifacts and est_tokens < 45:
@@ -203,7 +236,16 @@ def grade_intrinsic_quality(report: dict, empirical_eval: dict | None = None) ->
     elif tier == "C":
         sub_tier = (
             "C_fragile"
-            if (spec_warnings or risk_abstentions or "empirical_no_positive_task_gain" in demotion_reasons)
+            if (
+                spec_warnings
+                or risk_abstentions
+                or impersonation_findings
+                or "url_hostname_malformed_punycode" in demotion_reasons
+                or "python_dynamic_compile_exec" in demotion_reasons
+                or "python_os_shell_recon" in demotion_reasons
+                or "ast_analysis_budget_truncated" in demotion_reasons
+                or "empirical_no_positive_task_gain" in demotion_reasons
+            )
             else "C_fluff"
         )
     elif tier == "A":

@@ -8,6 +8,7 @@ import os
 import sys
 from typing import Any
 
+from . import __version__
 from .library_manager import SkillLibraryManager
 
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18"}
@@ -116,8 +117,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "description": (
             "Run Tier-3 verification checks (syntax compilation, argparse CLI --help probe, bundled unittest suite, "
             "and filesystem mutation audit) inside a read-only networkless Docker container when available. "
-            "Fails closed (STATIC_ONLY_NO_DOCKER) when Docker is unavailable unless SKILLGUARD_ALLOW_UNSAFE_HOST_EXEC=1 "
-            "(or CLI --allow-host-subprocess) is explicitly set. Strictly refuses D-tier skills."
+            "Fails closed (STATIC_ONLY_NO_DOCKER) when Docker is unavailable; MCP calls always keep "
+            "allow_host_subprocess=False (unsandboxed host subprocess fallback is only available via explicit "
+            "CLI --allow-host-subprocess or direct Python API opt-in). "
+            "Strictly refuses D-tier skills."
         ),
         "inputSchema": {
             "type": "object",
@@ -149,12 +152,20 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "section": {
                     "type": "string",
-                    "description": "Target section heading or breadcrumb path (e.g. 'CLI Reference / Advanced Flags').",
+                    "description": "Target section heading or breadcrumb path (e.g. 'CLI Reference > Advanced Flags').",
                 },
                 "max_tokens": {
                     "type": "integer",
                     "default": 1200,
-                    "description": "Maximum tokens to return (clamped server-side to [200, 2000]).",
+                    "description": "Maximum positive integer tokens to return (clamped server-side to [200, 2000]; responses report requested_max_tokens, effective_max_tokens, and clamped).",
+                },
+                "root_id": {
+                    "type": "string",
+                    "description": "Optional root identity ('library', 'quarantine', or 'extra:<n>'), paired with rel_path.",
+                },
+                "rel_path": {
+                    "type": "string",
+                    "description": "Optional canonical relative path inside root_id, paired with root_id.",
                 },
             },
             "required": ["skill_id", "section"],
@@ -211,18 +222,43 @@ class SkillGuardMCPServer:
             return self.manager.read_skill_section(
                 skill_id=str(args["skill_id"]),
                 section=str(args["section"]),
-                max_tokens=int(args.get("max_tokens", 1200)),
+                root_id=str(args["root_id"]) if args.get("root_id") is not None else None,
+                rel_path=str(args["rel_path"]) if args.get("rel_path") is not None else None,
+                max_tokens=args.get("max_tokens", 1200),
             )
         raise ValueError(f"Unknown tool: {name}")
 
-    def handle_message(self, msg: dict[str, Any]) -> dict[str, Any] | None:
+    def handle_message(self, msg: Any) -> dict[str, Any] | None:
+        if not isinstance(msg, dict):
+            return {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32600, "message": "Invalid Request: expected JSON object"},
+            }
         msg_id = msg.get("id")
         method = msg.get("method")
-        params = msg.get("params") or {}
+        if msg.get("jsonrpc") != "2.0" or not isinstance(method, str) or not method.strip():
+            return {
+                "jsonrpc": "2.0",
+                "id": msg_id if "id" in msg else None,
+                "error": {"code": -32600, "message": "Invalid Request: require jsonrpc='2.0' and non-empty string method"},
+            }
 
-        # Notifications have no 'id' and must not receive responses
-        if msg_id is None:
+        # Valid notifications have no 'id' key and must not receive responses; explicit id:null receives a response
+        if "id" not in msg:
             return None
+
+        if "params" not in msg:
+            params: dict[str, Any] = {}
+        else:
+            raw_params = msg["params"]
+            if not isinstance(raw_params, dict):
+                return {
+                    "jsonrpc": "2.0",
+                    "id": msg_id,
+                    "error": {"code": -32602, "message": "Invalid params: expected JSON object"},
+                }
+            params = raw_params
 
         try:
             if method == "initialize":
@@ -231,7 +267,7 @@ class SkillGuardMCPServer:
                 result: Any = {
                     "protocolVersion": proto,
                     "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "skillguard_engine", "version": "1.4.3"},
+                    "serverInfo": {"name": "skillguard_engine", "version": __version__},
                 }
             elif method == "ping":
                 result = {}
@@ -242,8 +278,42 @@ class SkillGuardMCPServer:
             elif method == "prompts/list":
                 result = {"prompts": []}
             elif method == "tools/call":
-                tname = str(params.get("name") or "")
-                targs = params.get("arguments") or {}
+                tname = params.get("name")
+                if not isinstance(tname, str) or not tname:
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": msg_id,
+                        "error": {"code": -32602, "message": "Invalid params: 'name' must be a non-empty string"},
+                    }
+                if "arguments" not in params:
+                    targs: dict[str, Any] = {}
+                else:
+                    raw_args = params["arguments"]
+                    if not isinstance(raw_args, dict):
+                        return {
+                            "jsonrpc": "2.0",
+                            "id": msg_id,
+                            "error": {"code": -32602, "message": "Invalid params: 'arguments' must be a JSON object"},
+                        }
+                    targs = raw_args
+                if tname == "read_skill_section" and "max_tokens" in targs:
+                    mt = targs["max_tokens"]
+                    if isinstance(mt, bool) or not isinstance(mt, int) or mt <= 0:
+                        return {
+                            "jsonrpc": "2.0",
+                            "id": msg_id,
+                            "error": {"code": -32602, "message": "Invalid params: 'max_tokens' must be a positive integer"},
+                        }
+                if tname in {"resolve_skill_for_task", "import_skill_collection"} and "min_tier" in targs:
+                    from .library_manager import normalize_min_tier
+                    try:
+                        targs = {**targs, "min_tier": normalize_min_tier(targs["min_tier"])}
+                    except ValueError as exc:
+                        return {
+                            "jsonrpc": "2.0",
+                            "id": msg_id,
+                            "error": {"code": -32602, "message": str(exc)},
+                        }
                 try:
                     payload = self._call_tool(tname, targs)
                     result = {
@@ -270,50 +340,117 @@ class SkillGuardMCPServer:
             }
 
     def serve_stdio(self) -> None:
-        """Serve JSON-RPC 2.0 over binary UTF-8 stdin/stdout (supports both newline and Content-Length framing)."""
+        """Serve JSON-RPC 2.0 over binary UTF-8 stdin/stdout (supports bounded NDJSON and strict Content-Length framing)."""
+        import re as _re
+
         stdin = sys.stdin.buffer
         stdout = sys.stdout.buffer
+        max_header_line = 8192
+        max_headers = 64
+        max_body = 16 * 1024 * 1024
+        strict_len_re = _re.compile(rb"[0-9]{1,10}")
+
+        def _safe_json_bytes(obj: dict) -> bytes:
+            # H10: handle lone surrogates (e.g. "\ud800") without raising UnicodeEncodeError
+            raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+            try:
+                return raw.encode("utf-8")
+            except UnicodeEncodeError:
+                return json.dumps(obj, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+
+        def _write_frame(payload: bytes, use_cl: bool) -> None:
+            if use_cl:
+                stdout.write(f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii") + payload)
+            else:
+                stdout.write(payload + b"\n")
+            stdout.flush()
+
+        def _emit_err(code: int, message: str, use_cl: bool) -> None:
+            _write_frame(_safe_json_bytes({"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}}), use_cl)
 
         while True:
-            raw_line = stdin.readline()
+            raw_line = stdin.readline(max_body + 1)
             if not raw_line:
+                break
+            if len(raw_line) > max_body and not raw_line.endswith(b"\n"):
+                _emit_err(-32700, "Request line exceeds maximum allowed size", False)
                 break
             stripped = raw_line.strip()
             if not stripped:
                 continue
 
             use_content_length = False
-            if stripped.lower().startswith(b"content-length:"):
+            first_low = stripped.lower()
+            if first_low.startswith((b"content-length:", b"content-type:")):
                 use_content_length = True
-                length = int(stripped.split(b":", 1)[1].strip())
+                if len(raw_line) > max_header_line:
+                    _emit_err(-32700, "Header line exceeds maximum allowed size", True)
+                    break
+                header_lines = [stripped]
+                hdr_count = 1
+                bad_hdr = False
                 while True:
-                    hdr = stdin.readline()
-                    if not hdr or hdr in (b"\r\n", b"\n"):
+                    hdr = stdin.readline(max_header_line + 1)
+                    if not hdr:
+                        bad_hdr = True
+                        _emit_err(-32700, "Unexpected EOF while reading headers", True)
                         break
-                body = stdin.read(length)
+                    if len(hdr) > max_header_line:
+                        bad_hdr = True
+                        _emit_err(-32700, "Header line exceeds maximum allowed size", True)
+                        break
+                    if hdr in (b"\r\n", b"\n"):
+                        break
+                    hdr_count += 1
+                    if hdr_count > max_headers:
+                        bad_hdr = True
+                        _emit_err(-32700, "Too many headers", True)
+                        break
+                    header_lines.append(hdr.strip())
+                if bad_hdr:
+                    break
+                cl_values = [h.split(b":", 1)[1].strip() for h in header_lines if h.lower().startswith(b"content-length:")]
+                if len(cl_values) == 0:
+                    _emit_err(-32700, "Missing Content-Length header", True)
+                    break
+                if len(cl_values) > 1:
+                    _emit_err(-32700, "Duplicate Content-Length header", True)
+                    break
+                raw_len = cl_values[0]
+                if not strict_len_re.fullmatch(raw_len):
+                    _emit_err(-32700, "Invalid Content-Length header", True)
+                    break
+                length = int(raw_len)
+                if length < 0 or length > max_body:
+                    _emit_err(-32700, "Content-Length out of allowed bounds", True)
+                    break
+                chunks = bytearray()
+                while len(chunks) < length:
+                    part = stdin.read(length - len(chunks))
+                    if not part:
+                        break
+                    chunks.extend(part)
+                if len(chunks) < length:
+                    _emit_err(-32700, "Truncated Content-Length body", True)
+                    break
+                body = bytes(chunks)
             else:
                 body = stripped
 
             try:
                 msg = json.loads(body.decode("utf-8"))
             except Exception as exc:
-                err = json.dumps(
-                    {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}},
-                    ensure_ascii=False,
-                ).encode("utf-8")
-                stdout.write(err + b"\n")
-                stdout.flush()
+                _emit_err(-32700, f"Parse error: {exc}", use_content_length)
+                continue
+
+            if not isinstance(msg, dict):
+                _emit_err(-32600, "Invalid Request: expected JSON object", use_content_length)
                 continue
 
             resp = self.handle_message(msg)
             if resp is None:
                 continue
-            out_bytes = json.dumps(resp, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            if use_content_length:
-                stdout.write(f"Content-Length: {len(out_bytes)}\r\n\r\n".encode("ascii") + out_bytes)
-            else:
-                stdout.write(out_bytes + b"\n")
-            stdout.flush()
+            _write_frame(_safe_json_bytes(resp), use_content_length)
 
 
 def main() -> int:

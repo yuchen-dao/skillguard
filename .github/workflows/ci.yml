@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.10", "3.11", "3.12"]
 
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +25,18 @@ jobs:
       - name: Run unit and MCP subprocess tests
         run: python -B -m unittest discover -s tests -v
       - name: Self-audit bundled skills (must pass >= B tier)
+        shell: python
         run: |
-          python -B -m skillguard.cli inspect skills/skill-discovery --json
-          python -B -m skillguard.cli inspect skills/skill-auditor --json
+          import json, subprocess, sys
+          for target in ("skills/skill-discovery", "skills/skill-auditor"):
+              proc = subprocess.run(
+                  [sys.executable, "-B", "-m", "skillguard.cli", "inspect", target, "--json"],
+                  capture_output=True,
+                  text=True,
+                  encoding="utf-8",
+                  check=True,
+              )
+              data = json.loads(proc.stdout)
+              tier = (data.get("assessment") or {}).get("quality_tier")
+              assert tier in ("A", "B"), f"{target} self-audit failed: tier={tier}"
+              print(f"OK {target}: tier={tier}")

@@ -51,29 +51,38 @@ def _is_readable(path: Path) -> bool:
 
 def resolve_bge_dir() -> Path:
     candidates = []
-    env_dir = os.environ.get("SKILLGUARD_MODEL_DIR")
+    env_dir = os.environ.get("SKILLGUARD_MODEL_DIR", "").strip()
     if env_dir:
-        candidates.append(Path(env_dir) / "bge-small-en-v1.5")
-        candidates.append(Path(env_dir))
-    candidates.append(Path.home() / ".skillguard" / "models" / "bge-small-en-v1.5")
+        base_env = Path(env_dir).expanduser().resolve()
+        candidates.append(base_env / "bge-small-en-v1.5")
+        candidates.append(base_env)
+    sg_home = os.environ.get("SKILLGUARD_HOME", "").strip()
+    if sg_home:
+        candidates.append(Path(sg_home).expanduser().resolve() / "models" / "bge-small-en-v1.5")
+    candidates.append((Path.home() / ".skillguard" / "models" / "bge-small-en-v1.5").resolve())
     pkg_root = Path(__file__).resolve().parent.parent
-    candidates.append(pkg_root / "vendor_bge")
-    candidates.append(pkg_root.parent / "S1-Skill-Quality-Lab" / "rebuild" / "vendor_bge")
+    candidates.append((pkg_root / "vendor_bge").resolve())
     for c in candidates:
         if _is_readable(c / "model.safetensors") and _is_readable(c / "vocab.txt"):
             return c
-    return Path.home() / ".skillguard" / "models" / "bge-small-en-v1.5"
+    if sg_home:
+        return Path(sg_home).expanduser().resolve() / "models" / "bge-small-en-v1.5"
+    return (Path.home() / ".skillguard" / "models" / "bge-small-en-v1.5").resolve()
 
 
 def resolve_multilingual_dir() -> Path:
     candidates = []
-    env_dir = os.environ.get("SKILLGUARD_MODEL_DIR")
+    env_dir = os.environ.get("SKILLGUARD_MODEL_DIR", "").strip()
     if env_dir:
-        candidates.append(Path(env_dir) / "multilingual-e5-small")
-        candidates.append(Path(env_dir))
-    candidates.append(Path.home() / ".skillguard" / "models" / "multilingual-e5-small")
+        base_env = Path(env_dir).expanduser().resolve()
+        candidates.append(base_env / "multilingual-e5-small")
+        candidates.append(base_env)
+    sg_home = os.environ.get("SKILLGUARD_HOME", "").strip()
+    if sg_home:
+        candidates.append(Path(sg_home).expanduser().resolve() / "models" / "multilingual-e5-small")
+    candidates.append((Path.home() / ".skillguard" / "models" / "multilingual-e5-small").resolve())
     pkg_root = Path(__file__).resolve().parent.parent
-    candidates.append(pkg_root / "vendor_multilingual")
+    candidates.append((pkg_root / "vendor_multilingual").resolve())
     for c in candidates:
         if _is_readable(c / "tokenizer.json") and (
             _is_readable(c / "model_quantized.onnx")
@@ -82,7 +91,9 @@ def resolve_multilingual_dir() -> Path:
             or _is_readable(c / "model.safetensors")
         ):
             return c
-    return Path.home() / ".skillguard" / "models" / "multilingual-e5-small"
+    if sg_home:
+        return Path(sg_home).expanduser().resolve() / "models" / "multilingual-e5-small"
+    return (Path.home() / ".skillguard" / "models" / "multilingual-e5-small").resolve()
 
 
 DEFAULT_BGE_DIR = resolve_bge_dir()
@@ -517,7 +528,7 @@ class MultilingualE5Encoder:
         return np.concatenate(outputs, axis=0)
 
 
-_ENCODER_SINGLETON: object | None = None
+_ENCODER_CACHE: dict[str, object] = {}
 
 
 def is_multilingual_ready() -> bool:
@@ -551,21 +562,25 @@ def get_encoder_status() -> dict[str, object]:
 
 
 def get_bge_encoder():
-    """Return cached local neural encoder: prefers MultilingualE5Encoder when present, else PureTorchBGEEncoder."""
-    global _ENCODER_SINGLETON
-    if _ENCODER_SINGLETON is not None:
-        return _ENCODER_SINGLETON
+    """Return cached local neural encoder keyed by resolved model directory (L03)."""
     if is_multilingual_ready():
+        mdir = resolve_multilingual_dir().resolve()
+        mkey = f"e5:{mdir}"
+        if mkey in _ENCODER_CACHE:
+            return _ENCODER_CACHE[mkey]
         try:
-            _ENCODER_SINGLETON = MultilingualE5Encoder(resolve_multilingual_dir())
-            return _ENCODER_SINGLETON
+            enc = MultilingualE5Encoder(mdir)
+            _ENCODER_CACHE[mkey] = enc
+            return enc
         except Exception:
             pass
     if _TORCH_AVAILABLE:
-        model_dir = resolve_bge_dir()
+        model_dir = resolve_bge_dir().resolve()
         if (model_dir / "model.safetensors").is_file() and (model_dir / "vocab.txt").is_file():
-            _ENCODER_SINGLETON = PureTorchBGEEncoder(model_dir)
-            return _ENCODER_SINGLETON
+            bkey = f"bge:{model_dir}"
+            if bkey not in _ENCODER_CACHE:
+                _ENCODER_CACHE[bkey] = PureTorchBGEEncoder(model_dir)
+            return _ENCODER_CACHE[bkey]
     return None
 
 

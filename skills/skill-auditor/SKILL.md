@@ -11,7 +11,7 @@ Use this workflow when auditing third-party Agent Skills, cleaning up a local sk
 ## Prerequisites
 
 - Requires Python 3.10+ and `PyYAML` (already active in the `skillguard_engine` MCP server).
-- Optional: Docker Desktop (`docker`) enables `--network=none --read-only` container isolation during Tier-3 sandbox probes; otherwise isolated temp-dir subprocess sandboxing runs automatically.
+- Optional: Docker Desktop (`docker`) enables `--network=none --read-only` container isolation during Tier-3 sandbox probes. Without Docker, `verify_skill_sandbox` fails closed (`STATIC_ONLY_NO_DOCKER`, `executed=false`); unsandboxed host subprocess execution only runs on trusted skills when explicitly requested via CLI `--allow-host-subprocess` (never via MCP).
 
 ## MCP & CLI Usage Examples
 
@@ -29,7 +29,9 @@ Use this workflow when auditing third-party Agent Skills, cleaning up a local sk
 
 ```bash
 python -m skillguard.cli inspect ./skills/skill-discovery
-python -m skillguard.cli verify-sandbox ./skills/skill-discovery --mode subprocess --json
+python -m skillguard.cli verify-sandbox ./skills/skill-discovery --mode auto --json
+# Only for trusted skills when Docker is unavailable (runs unsandboxed on host):
+# python -m skillguard.cli verify-sandbox ./skills/skill-discovery --mode subprocess --allow-host-subprocess --json
 ```
 
 2. **Batch-vet and import only clean `A`/`B`-tier skills into the curated library**:

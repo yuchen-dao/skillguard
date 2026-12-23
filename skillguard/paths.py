@@ -11,6 +11,15 @@ import sys
 import tempfile
 import time
 
+from .integrity import (
+    build_package_manifest,
+    is_system_temp_dir_name,
+    is_valid_sha256_hex,
+    normalized_lock_key,
+    remove_verified_provenance,
+    try_file_lock,
+)
+
 _BUNDLED_ROOT = "_assets"
 
 
@@ -146,6 +155,17 @@ def get_cache_usage_bytes(cache_root: Path | None = None) -> int:
     return get_cache_breakdown_bytes(cache_root)["total"]
 
 
+def _is_recovery_marker_protected(marker_path: Path) -> bool:
+    """Fail-closed lstat check: ONLY FileNotFoundError means absent; any hit or other OSError protects the backup."""
+    try:
+        os.lstat(marker_path)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
 def enforce_cache_quota(
     cache_root: Path,
     *,
@@ -167,25 +187,88 @@ def enforce_cache_quota(
     protected = {p.resolve() for p in (exclude_paths or ())}
     now = time.time()
 
-    for sub in ("http_cache", "git_cache", "quarantine"):
+    state_dir = layout["root"] / "state"
+    q_dir = layout["quarantine"]
+    recovery_dir = state_dir / "recovery"
+
+    for sub in ("http_cache", "git_cache"):
         sub_dir = layout[sub]
         if not sub_dir.is_dir():
             continue
         for tmp_f in list(sub_dir.rglob("*.tmp")) + list(sub_dir.rglob("*.partial")):
             if tmp_f.is_file():
                 try:
+                    res_tmp = tmp_f.resolve()
+                    if any(res_tmp == prot or prot.is_relative_to(res_tmp) or res_tmp.is_relative_to(prot) for prot in protected):
+                        continue
+                    if (now - tmp_f.stat().st_mtime) < 60.0:
+                        continue
                     freed_bytes += tmp_f.stat().st_size
                     tmp_f.unlink(missing_ok=True)
                     removed_files += 1
                 except OSError:
                     pass
 
+    # MED-01 / NEW-R3-03 / NEW-R3-04: orphan .stage_* and .<name>.bak-<8hex> cleanup
+    # ONLY if >600s old, unlocked, no persistent recovery marker, and backup target passes full manifest check
+    if q_dir.is_dir():
+        for child in list(q_dir.iterdir()):
+            if not child.is_dir() or not is_system_temp_dir_name(child.name):
+                continue
+            try:
+                res_child = child.resolve()
+                if any(res_child == prot or prot.is_relative_to(res_child) or res_child.is_relative_to(prot) for prot in protected):
+                    continue
+                if (now - child.stat().st_mtime) < 600.0:
+                    continue
+                if child.name.startswith(".stage_"):
+                    lk_path = state_dir / "locks" / f"stage_{normalized_lock_key(child)}.lock"
+                    with try_file_lock(lk_path) as got:
+                        if got and child.exists() and (now - child.stat().st_mtime) >= 600.0:
+                            sz_del, _ = _dir_size_and_entries(child)
+                            _rmtree_readonly_safe(child)
+                            freed_bytes += sz_del
+                            removed_files += 1
+                else:
+                    # Never prune backups with a persistent swap/recovery marker, or if marker state is unreadable
+                    marker_path = recovery_dir / f"{child.name}.json"
+                    if _is_recovery_marker_protected(marker_path):
+                        continue
+                    # Backup format: .<dst_name>.bak-<8hex>
+                    orig_name = child.name[1:].rsplit(".bak-", 1)[0]
+                    orig_target = q_dir / orig_name
+                    if not (orig_target / "SKILL.md").is_file():
+                        continue
+                    lk_path = state_dir / "locks" / f"swap_{normalized_lock_key(orig_target)}.lock"
+                    with try_file_lock(lk_path) as got:
+                        if (
+                            not got
+                            or not child.exists()
+                            or _is_recovery_marker_protected(marker_path)
+                            or not (orig_target / "SKILL.md").is_file()
+                        ):
+                            continue
+                        try:
+                            tgt_man = build_package_manifest(orig_target, strict=True)
+                        except (OSError, ValueError):
+                            continue
+                        if not is_valid_sha256_hex(tgt_man.get("manifest_sha256")):
+                            continue
+                        sz_del, _ = _dir_size_and_entries(child)
+                        _rmtree_readonly_safe(child)
+                        freed_bytes += sz_del
+                        removed_files += 1
+            except OSError:
+                continue
+
     all_entries: list[tuple[float, int, Path, str]] = []
     total_bytes = 0
     for sub in ("http_cache", "git_cache", "quarantine"):
         sz, entries = _dir_size_and_entries(layout[sub])
-        total_bytes += sz
         for mtime, entry_sz, target in entries:
+            if sub == "quarantine" and is_system_temp_dir_name(target.name):
+                continue
+            total_bytes += entry_sz
             all_entries.append((mtime, entry_sz, target, sub))
 
     if total_bytes > max_bytes:
@@ -199,7 +282,30 @@ def enforce_cache_quota(
                     continue
                 if sub == "quarantine" and quarantine_grace_seconds > 0 and (now - mtime) < quarantine_grace_seconds:
                     continue
-                if target.is_dir():
+                if sub == "quarantine" and target.is_dir():
+                    lk_path = state_dir / "locks" / f"swap_{normalized_lock_key(target)}.lock"
+                    with try_file_lock(lk_path) as got:
+                        if not got or not target.exists():
+                            continue
+                        try:
+                            cur_res = target.resolve()
+                            if any(cur_res == prot or prot.is_relative_to(cur_res) or cur_res.is_relative_to(prot) for prot in protected):
+                                continue
+                            cur_mtime = target.stat().st_mtime
+                            for child_p in target.rglob("*"):
+                                try:
+                                    cm = child_p.stat().st_mtime
+                                    if cm > cur_mtime:
+                                        cur_mtime = cm
+                                except OSError:
+                                    pass
+                            if quarantine_grace_seconds > 0 and (now - cur_mtime) < quarantine_grace_seconds:
+                                continue
+                        except OSError:
+                            continue
+                        _rmtree_readonly_safe(target)
+                        remove_verified_provenance(state_dir, "quarantine", target.name)
+                elif target.is_dir():
                     _rmtree_readonly_safe(target)
                 elif target.is_file():
                     try:
