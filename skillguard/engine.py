@@ -41,7 +41,7 @@ from .purpose_tagger import (
     extract_bilingual_action,
     legacy_publisher_catalog,
 )
-from .quality_grader import grade_intrinsic_quality
+from .quality_grader import document_evidence, grade_intrinsic_quality
 from .relations import connect_relations
 from .retriever import select_candidates
 from .static_scanner import (
@@ -65,6 +65,8 @@ from .paths import resolve_asset_path
 SCHEMA_VERSION = 4
 PIPELINE_VERSION = f"{__version__}-rules"
 _CACHE_SCHEMA_VERSION = 6
+# Cache storage layout is unchanged; previously derived quality evidence must miss.
+_QUALITY_PROFILE_REVISION = "technical_and_knowledge_evidence_v1"
 PKG_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -780,7 +782,10 @@ def assess_skill(
         overall_safety="unverified",
         task_gain="unmeasured" if not empirical_eval else str(empirical_eval.get("verdict")),
     )
+    result["context_profile"].update(document_evidence(result, doc))
     quality_grade = grade_intrinsic_quality(result, empirical_eval=empirical_eval)
+    if empirical_eval and quality_grade["evaluation_basis"] == "static_intrinsic_only":
+        result["decisions"]["adoption"] = "insufficient_evidence"
     result["quality_grade"] = quality_grade
     result["quality_tier"] = quality_grade["tier"]
     result["eval_skeleton"] = build_sandbox_eval_skeleton(package_path or default_name, result)
@@ -800,10 +805,20 @@ class ContentAddressedCache:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(self.db_path))
-        self.conn.execute(
-            "CREATE TABLE IF NOT EXISTS assessment_cache (cache_key TEXT PRIMARY KEY, payload_json TEXT NOT NULL)"
-        )
-        self.conn.commit()
+        try:
+            self.conn.execute(
+                "CREATE TABLE IF NOT EXISTS assessment_cache (cache_key TEXT PRIMARY KEY, payload_json TEXT NOT NULL)"
+            )
+            self.conn.commit()
+        except BaseException:
+            self.conn.close()
+            raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
     def get(self, key: str) -> dict | None:
         row = self.conn.execute("SELECT payload_json FROM assessment_cache WHERE cache_key = ?", (key,)).fetchone()
@@ -832,6 +847,12 @@ class ProgressiveEvaluationPipeline:
     def close(self) -> None:
         if self.cache:
             self.cache.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
     def ingest_catalog(
         self,
@@ -911,6 +932,7 @@ class ProgressiveEvaluationPipeline:
                     canon_root = root_id if root_id else os.path.normcase(os.path.abspath(str(root)))
                     key_obj = {
                         "cache_schema": _CACHE_SCHEMA_VERSION,
+                        "quality_profile_revision": _QUALITY_PROFILE_REVISION,
                         "pipeline_version": PIPELINE_VERSION,
                         "rules_digest": _vendor_rules_digest(),
                         "root_id": canon_root,
@@ -1121,6 +1143,7 @@ class ProgressiveEvaluationPipeline:
         rerank_pool: int = 25,
         enable_bilingual_bridge: bool = True,
         enable_neural_bge: bool = True,
+        eligible_tiers: frozenset[str] | None = None,
     ) -> dict:
         t0 = perf_counter()
         result = select_candidates(
@@ -1131,6 +1154,7 @@ class ProgressiveEvaluationPipeline:
             enable_bilingual_bridge=enable_bilingual_bridge,
             enable_neural_bge=enable_neural_bge,
             rerank_pool=rerank_pool,
+            eligible_tiers=eligible_tiers,
         )
         result["query_ms"] = round((perf_counter() - t0) * 1000, 2)
         return result

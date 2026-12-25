@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from urllib.parse import parse_qs, urlsplit
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
@@ -96,6 +97,7 @@ class SkillGuardPluginTests(unittest.TestCase):
         self.assertTrue(build_github_queries("分析单细胞测序数据 clustering"))
 
         fake_tree = {
+            "truncated": False,
             "tree": [
                 {"type": "blob", "path": "skills/good-csv/SKILL.md", "size": 250},
                 {"type": "blob", "path": "skills/good-csv/scripts/analyze.py", "size": 120},
@@ -123,7 +125,23 @@ class SkillGuardPluginTests(unittest.TestCase):
         }
 
         def fake_get_json(url: str) -> dict:
+            if "/commits/" in url:
+                return {"sha": "a" * 40}
             if "/git/trees/" in url:
+                from urllib.parse import unquote
+                decoded = unquote(url.split("?", 1)[0])
+                tree_ref = decoded.split("/git/trees/", 1)[1]
+                if ":" in tree_ref:
+                    _, prefix = tree_ref.split(":", 1)
+                    prefix = prefix.strip("/")
+                    return {
+                        "truncated": False,
+                        "tree": [
+                            {**item, "path": item["path"][len(prefix) + 1:]}
+                            for item in fake_tree["tree"]
+                            if item["path"].startswith(prefix + "/")
+                        ],
+                    }
                 return fake_tree
             if "/search/repositories" in url:
                 return {"items": []}
@@ -136,12 +154,14 @@ class SkillGuardPluginTests(unittest.TestCase):
             raise FileNotFoundError(url)
 
         with tempfile.TemporaryDirectory() as tmp:
+            from skillguard.http_client import RequestBudget
             home = Path(tmp) / "sg_home"
             searcher = OnlineSkillSearcher(
                 home / "quarantine",
                 hubs=("demo/hub",),
                 http_get_json=fake_get_json,
                 http_get_bytes=fake_get_bytes,
+                budget=RequestBudget(max_core_requests=12),
             )
             mgr = SkillLibraryManager(home_dir=home, searcher=searcher)
 
@@ -222,7 +242,13 @@ class SkillGuardPluginTests(unittest.TestCase):
             self.assertEqual(st_data["total_local_skills"], 0)
             self.assertFalse(zh_resp["result"]["isError"])
             zh_data = json.loads(zh_resp["result"]["content"][0]["text"])
-            self.assertEqual(zh_data["status"], "no_local_match")
+            self.assertEqual(zh_data["status"], "offline_snapshot_hit")
+            self.assertTrue(zh_data["offline_snapshot_hit"])
+            self.assertFalse(zh_data["online_searched"])
+            self.assertIsNone(zh_data["selected"])
+            candidates = zh_data["offline_snapshot_candidates"]
+            self.assertTrue(candidates)
+            self.assertTrue(all(c["requires_fetch"] is True for c in candidates))
 
     def test_bilingual_query_cleaning_and_aliases(self):
         q_excel = build_github_queries("生成并编辑带公式格式的 Excel 财务报表与电子表格")
@@ -264,9 +290,9 @@ class SkillGuardPluginTests(unittest.TestCase):
 
             api_calls: list[str] = []
 
-            def fail_if_api_called(url: str) -> dict:
+            def record_api_call(url: str) -> dict:
                 api_calls.append(url)
-                raise AssertionError(f"Unexpected GitHub API call: {url}")
+                return {"items": []}
 
             blobs = {
                 "skills/xlsx/SKILL.md": (
@@ -288,11 +314,15 @@ class SkillGuardPluginTests(unittest.TestCase):
                 root / "q",
                 hubs=("anthropics/skills",),
                 index_path=snap_path,
-                http_get_json=fail_if_api_called,
+                http_get_json=record_api_call,
                 http_get_bytes=fake_bytes,
             )
-            res = searcher.search_and_vet_online("生成并编辑带公式格式的 Excel 财务报表与电子表格", max_candidates=3)
+            off = searcher.search_offline_snapshot("生成并编辑带公式格式的 Excel 财务报表与电子表格")
             self.assertEqual(len(api_calls), 0)
+            self.assertFalse(off["abstained"])
+            self.assertEqual(off["candidates"][0]["name"], "xlsx")
+            res = searcher.search_and_vet_online("生成并编辑带公式格式的 Excel 财务报表与电子表格", max_candidates=3)
+            self.assertLessEqual(len(api_calls), 2)
             self.assertTrue(res["shortlist"])
             self.assertEqual(res["shortlist"][0]["quality_tier"], "A")
             self.assertIn("xlsx", res["shortlist"][0]["path"])
@@ -698,10 +728,12 @@ class SkillGuardPluginTests(unittest.TestCase):
             def fake_get_json(url: str) -> dict:
                 if "/search/repositories" in url:
                     seen_search_urls.append(url)
-                    if "agent%20skills" in url:
+                    phrase = parse_qs(urlsplit(url).query)["q"][0]
+                    if phrase == "stripe skills size:<=60000":
                         return {"items": [{"full_name": "other/unrelated", "default_branch": "main", "description": "frontend helpers"}]}
-                    if "SKILL.md" in url:
+                    if phrase == "stripe claude skill size:<=60000":
                         return {"items": [{"full_name": "acme/stripe-skills", "default_branch": "main", "description": "Stripe billing skills"}]}
+                    return {"items": []}
                 if "other/unrelated/git/trees/" in url:
                     return {"tree": [{"type": "blob", "path": "skills/form/SKILL.md", "size": 100}]}
                 if "acme/stripe-skills/git/trees/" in url:
@@ -730,8 +762,10 @@ class SkillGuardPluginTests(unittest.TestCase):
             )
             res = s.search_and_vet_online("使用 Stripe 集成订阅支付与 Webhook 验签", max_candidates=3)
             self.assertGreaterEqual(len(seen_search_urls), 2)
-            self.assertIn("stripe%20agent%20skills", seen_search_urls[0])
-            self.assertIn("stripe%20SKILL.md", seen_search_urls[1])
+            first_two = [parse_qs(urlsplit(u).query) for u in seen_search_urls[:2]]
+            self.assertEqual([q["q"][0] for q in first_two],
+                             ["stripe skills size:<=60000", "stripe claude skill size:<=60000"])
+            self.assertTrue(all("sort" not in q for q in first_two))
             self.assertFalse(res.get("abstained"))
             self.assertTrue(res["shortlist"])
             self.assertIn("stripe", res["shortlist"][0]["path"])
@@ -814,9 +848,9 @@ class SkillGuardPluginTests(unittest.TestCase):
                 if "/search/repositories" in url:
                     return {"items": [{"full_name": "cloudflare/skills", "default_branch": "main", "description": "Cloudflare Workers skills", "size": 500}]}
                 if "cloudflare/skills/git/trees/" in url:
-                    return {"tree": [{"type": "blob", "path": "skills/workers/SKILL.md", "size": 250}]}
+                    return {"truncated": False, "tree": [{"type": "blob", "path": "skills/workers/SKILL.md", "size": 250}]}
                 if "expo/skills/git/trees/" in url:
-                    return {"tree": [{"type": "blob", "path": "plugins/expo-app-design/skills/eas-hosting/SKILL.md", "size": 250}]}
+                    return {"truncated": False, "tree": [{"type": "blob", "path": "plugins/expo-app-design/skills/eas-hosting/SKILL.md", "size": 250}]}
                 return {"default_branch": "main"}
 
             def fake_get_bytes(url: str) -> bytes:

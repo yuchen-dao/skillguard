@@ -282,7 +282,8 @@ class TestB3OfflineSnapshotAndAbstention(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             mgr = SkillLibraryManager(home_dir=Path(tmp) / "home", extra_dirs=[])
             res = mgr.resolve_for_task("scanpy single-cell RNA analysis", enable_online_search=False)
-            self.assertEqual(res["status"], "no_local_match")
+            self.assertEqual(res["status"], "offline_snapshot_hit")
+            self.assertIs(res["offline_snapshot_hit"], True)
             self.assertFalse(res["online_searched"])
             self.assertTrue(res["offline_snapshot_searched"])
             self.assertIsNone(res["selected"])

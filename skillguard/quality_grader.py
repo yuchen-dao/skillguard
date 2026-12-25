@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
+
+from .knowledge_evidence import knowledge_rejection
+from .technical_reference import explains_reference, reference_parts
+
 TIER_META: dict[str, tuple[str, float, tuple[int, int]]] = {
     "A": ("verified_high_substance", 1.012, (85, 100)),
     "B": ("grounded_usable", 1.000, (65, 84)),
@@ -32,6 +37,58 @@ _RIGOR_PILLAR_CAPS = frozenset({
 
 def _clamp(value: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, value))
+
+
+def is_document_only_assessment(report: dict) -> bool:
+    """Recognize an audited document-only surface without inferring execution."""
+    identity = report.get("identity") or {}
+    if identity.get("surface_mode") == "standalone_document":
+        return True
+    hashes = report.get("file_hashes") or {}
+    return (
+        identity.get("manifest_complete") is True
+        and isinstance(hashes, dict)
+        and "SKILL.md" in hashes
+        and all(isinstance(name, str) and PurePosixPath(name).suffix.lower() in {".md", ".mdc", ".txt", ".rst"}
+                for name in hashes)
+    )
+
+
+def has_technical_reference_evidence(document: str) -> bool:
+    _, prose, examples = reference_parts(document)
+    return explains_reference(prose, examples)
+
+
+def _operational(ctx, caps):
+    if ctx.get("code_block_count") and ctx.get("usable_fence") is False:
+        return "documents_csv_example" in caps
+    actions = int(ctx.get("concrete_action_count") or 0)
+    dense = (actions >= 12 and not ctx.get("hype_buzzword_count")
+             and len(ctx.get("headings") or []) >= 4)
+    return (
+        (ctx.get("code_block_count", 0) and actions >= 2)
+        or (actions >= 4 and bool((ctx.get("documented_sections") or {}).get("verification_or_examples")))
+        or dense or "documents_csv_example" in caps
+    )
+
+
+def document_evidence(report: dict, document: str) -> dict:
+    """Cache only derived evidence for the later catalog/ledger regrade."""
+    caps = set(report.get("evidence_capabilities") or report.get("capability_tags") or [])
+    if caps & _HARD_ARTIFACT_CAPS:
+        return {}
+    ctx = report["context_profile"]
+    body, prose, examples = reference_parts(document)
+    evidence = {"usable_fence": bool(examples)}
+    if explains_reference(prose, examples):
+        evidence["technical_reference_evidence"] = True
+    elif not _operational({**ctx, **evidence}, caps):
+        reason = knowledge_rejection(prose, full_body=body)
+        if reason is None:
+            evidence["substantive_knowledge_evidence"] = True
+        elif reason == "guardrail_veto":
+            evidence["knowledge_veto"] = True
+    return evidence
 
 
 def grade_intrinsic_quality(report: dict, empirical_eval: dict | None = None) -> dict:
@@ -69,12 +126,16 @@ def grade_intrinsic_quality(report: dict, empirical_eval: dict | None = None) ->
         and hype_buzzword_count == 0
         and len(ctx.get("headings") or []) >= 4
     )
-    has_operational_examples = (
-        (code_block_count >= 1 and concrete_action_count >= 2)
-        or (concrete_action_count >= 4 and bool(sections.get("verification_or_examples")))
-        or dense_cli_manual
-        or ("documents_csv_example" in caps)
-    )
+    has_operational_examples = _operational(ctx, caps)
+    clean = not (review_reasons or spec_warnings or risk_abstentions or impersonation_findings
+                 or report.get("instruction_risk_findings") or report.get("code_risk_findings")
+                 or report.get("blocking_spec_findings") or identity.get("manifest_complete") is False)
+    technical = clean and not hard_artifacts and ctx.get("technical_reference_evidence") is True
+    knowledge = (clean and not hard_artifacts and not has_operational_examples and not technical
+                 and ctx.get("substantive_knowledge_evidence") is True)
+
+    if knowledge:
+        hype_buzzword_count = int(ctx.get("affirmative_hype_count", hype_buzzword_count))
 
     promotion_signals: list[str] = []
     demotion_reasons: list[str] = []
@@ -97,6 +158,17 @@ def grade_intrinsic_quality(report: dict, empirical_eval: dict | None = None) ->
         promotion_signals.append("explicit_verification_section")
     if 80 <= est_tokens <= 2200:
         promotion_signals.append("compact_token_footprint")
+
+    # For a documentation-only assessment, a reported successful task is not
+    # evidence of executable verification. This also applies to older ledger
+    # entries when the same audited manifest is loaded on a later scan.
+    if (
+        is_document_only_assessment(report)
+        and (empirical_eval or {}).get("verdict") == "PASS"
+        and (empirical_eval or {}).get("task_gain_delta") is not None
+        and (empirical_eval or {}).get("task_gain_delta") > 0
+    ):
+        empirical_eval = None
 
     emp_verdict = (empirical_eval or {}).get("verdict")
     emp_delta = (empirical_eval or {}).get("task_gain_delta")
@@ -161,7 +233,7 @@ def grade_intrinsic_quality(report: dict, empirical_eval: dict | None = None) ->
             demotion_reasons.append("ambiguous_authority_boundary")
         if any(not f.get("blocking", False) for f in impersonation_findings):
             demotion_reasons.append("suspected_brand_impersonation")
-        if not hard_artifacts and not has_operational_examples:
+        if not hard_artifacts and not has_operational_examples and not (technical or knowledge):
             demotion_reasons.append("ungrounded_pure_prose_no_code_or_artifacts")
         if not hard_artifacts and est_tokens < 45:
             demotion_reasons.append("minimal_stub_without_workflow_or_artifacts")
@@ -191,7 +263,11 @@ def grade_intrinsic_quality(report: dict, empirical_eval: dict | None = None) ->
                 )
                 and est_tokens <= 6000
             )
-            if surface_mode == "standalone_document" and not emp_positive:
+            if knowledge or technical:
+                tier = "B"
+                promotion_signals.append("substantive_knowledge_evidence" if knowledge
+                                         else "technical_reference_evidence")
+            elif surface_mode == "standalone_document" and not emp_positive:
                 tier = "B"
                 if path_a1 or path_a2:
                     demotion_reasons.append("standalone_document_unbundled_cap")
@@ -250,6 +326,10 @@ def grade_intrinsic_quality(report: dict, empirical_eval: dict | None = None) ->
         )
     elif tier == "A":
         sub_tier = "A_verified"
+    elif knowledge:
+        sub_tier = "B_knowledge"
+        retrieval_weight = 0.95
+        substance_score = min(79, substance_score)
     else:
         sub_tier = "B_grounded"
 

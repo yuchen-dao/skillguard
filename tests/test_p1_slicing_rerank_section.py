@@ -270,6 +270,35 @@ class TestP1SlicingRerankSection(unittest.TestCase):
         self.assertFalse(res_slug["abstained"])
         self.assertEqual(res_slug["shortlist"][0]["path"], "huggingface__skills__hf-jobs")
 
+    def test_calendar_year_alone_is_not_a_topic(self) -> None:
+        rows = [
+            _make_mock_pkg("photo-catalog", purpose="Photo calendar 2024"),
+            _make_mock_pkg("playwright", purpose="Playwright browser testing in 2024"),
+        ]
+        cat = {"schema_version": 3, "packages": rows, "relations": [],
+               "errors": [], "skipped_directory_links": []}
+        for task, paths in (("2024", []), ("2024年世界杯小组赛", []),
+                            ("2024年 Playwright 浏览器测试", ["playwright"])):
+            with self.subTest(task=task):
+                result = select_candidates(cat, task, enable_neural_bge=False)
+                self.assertEqual([r["path"] for r in result["shortlist"]], paths)
+                self.assertEqual(result["abstained"], not paths)
+
+    def test_min_tier_precedes_dedup_and_limit(self) -> None:
+        purpose = "Playwright browser testing"
+        useful = _make_mock_pkg("demo/playwright", purpose=purpose, tier="C")
+        next_best = _make_mock_pkg("demo/playwright-notes", purpose=purpose, tier="B")
+        for item in (useful, next_best):
+            item["assessment"]["duplicate_cluster_id"] = "browser-guides"
+        cat = {"schema_version": 3, "packages": [useful, next_best], "relations": [],
+               "errors": [], "skipped_directory_links": []}
+        for allowed, expected in ((None, "C"), (frozenset("ABC"), "C"), (frozenset("AB"), "B")):
+            with self.subTest(allowed=allowed):
+                result = select_candidates(cat, "playwright", limit=1, enable_neural_bge=False,
+                                           eligible_tiers=allowed)
+                self.assertEqual(result["assessed"], 2)
+                self.assertEqual([c["quality_tier"] for c in result["shortlist"]], [expected])
+
     def test_grade_a_does_not_override_more_relevant_grade_b(self) -> None:
         cat = {
             "schema_version": 3,

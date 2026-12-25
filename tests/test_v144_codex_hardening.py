@@ -22,7 +22,7 @@ import zlib
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN_ROOT))
 
-from skillguard import bilingual_dict, client_init, neural_bge, sandbox_runner
+from skillguard import __version__, bilingual_dict, client_init, neural_bge, sandbox_runner
 from skillguard.cli import main as cli_main
 from skillguard.context_trimmer import build_token_efficient_brief, collect_skill_sections
 from skillguard.engine import ContentAddressedCache, PIPELINE_VERSION, ProgressiveEvaluationPipeline, assess_skill
@@ -125,7 +125,7 @@ class CodexHardeningV144Tests(unittest.TestCase):
             old_cache.commit()
             old_cache.close()
 
-            self.assertTrue(PIPELINE_VERSION.startswith("1.4.4"))
+            self.assertTrue(PIPELINE_VERSION.startswith(__version__))
             pipe = ProgressiveEvaluationPipeline(cache_path=cache_db, enable_semantic_views=False)
             try:
                 cat = pipe.ingest_catalog(root)
@@ -541,7 +541,10 @@ class CodexHardeningV144Tests(unittest.TestCase):
             with mock.patch.dict("os.environ", {"SKILLGUARD_HOME": "~/demo", "SKILLGUARD_MODEL_DIR": "", "USERPROFILE": str(fake_home), "HOME": str(fake_home)}):
                 expected = (fake_home / "demo").resolve()
                 self.assertEqual(default_home_dir(), expected)
-                self.assertEqual(bilingual_dict.resolve_cedict_path(), expected / "models" / "cedict_1_0_ts_utf-8_mdbg.txt.gz")
+                self.assertEqual(bilingual_dict.cedict_install_dir(), expected / "models")
+                # Missing-data fallback is a fixture, independent of the installed package.
+                with mock.patch.object(bilingual_dict, "__file__", str(Path(tmp) / "unbundled" / "skillguard" / "bilingual_dict.py")):
+                    self.assertEqual(bilingual_dict.resolve_cedict_path(), expected / "models" / "cedict_1_0_ts_utf-8_mdbg.txt.gz")
                 self.assertEqual(neural_bge.resolve_bge_dir(), expected / "models" / "bge-small-en-v1.5")
                 self.assertEqual(neural_bge.resolve_multilingual_dir(), expected / "models" / "multilingual-e5-small")
 
@@ -849,6 +852,68 @@ class CodexHardeningV144Tests(unittest.TestCase):
             self.assertTrue((old_lib / "SKILL.md").is_file())
             self.assertFalse((old_lib / "stale.py").exists())
 
+    def test_managed_source_consistency(self):
+        complete = dict(source_repo="fixture/repo", inventory_complete=True,
+                        enumeration_complete=True, commit_bound=True, commit_sha="b" * 40)
+        cases = [
+            ("local", {}, True),
+            ("bound", complete, True),
+            ("legacy", {"source_repo": "fixture/repo"}, False),
+            ("missing_sha", {k: v for k, v in complete.items() if k != "commit_sha"}, False),
+            ("unbound", dict(complete, commit_bound=False), False),
+            ("url_only", {"source_url": "https://github.com/fixture/repo"}, False),
+            ("missing_file", dict(complete, skipped_files=["scripts/helper.py"]), False),
+        ]
+        for label, evidence, allowed in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                mgr = SkillLibraryManager(home_dir=Path(tmp))
+                try:
+                    def install(root, name):
+                        folder = _make_skill(mgr.home_dir / root, name,
+                                             _clean_md(name, "## Usage\nCompare quasar spectra."),
+                                             {"scripts/run.py": CLEAN_PY})
+                        digest = build_package_manifest(folder)["manifest_sha256"]
+                        record_verified_provenance(mgr.state_dir, root, name,
+                                                   dict(evidence, verified_manifest_sha256=digest))
+                        return folder
+
+                    for name in ("quasar-alpha", "quasar-beta"):
+                        install("library", name)
+                        section = mgr.read_skill_section(name, "Usage", root_id="library", rel_path=name)
+                        self.assertEqual(section["status"], "ok" if allowed else "blocked")
+                    for phase in ("cold", "hot", "rescan"):
+                        if phase == "rescan":
+                            mgr.invalidate_cache()
+                        result = mgr.resolve_for_task("Compare quasar spectra", min_tier="C",
+                                                      enable_online_search=False)
+                        self.assertIsNotNone(mgr._hot_catalog)
+                        if phase == "cold":
+                            cold_catalog = mgr._hot_catalog
+                        elif phase == "hot":
+                            self.assertIs(mgr._hot_catalog, cold_catalog)
+                        else:
+                            self.assertIsNot(mgr._hot_catalog, cold_catalog)
+                        if allowed:
+                            self.assertEqual(result["status"], "resolved_local", phase)
+                            matches = [result["selected"], *result["alternatives"]]
+                            self.assertCountEqual([m["path"] for m in matches], ["quasar-alpha", "quasar-beta"])
+                        else:
+                            self.assertFalse(result["selected"])
+                            self.assertFalse(result["alternatives"])
+                            self.assertEqual(result["local_rejected_reasons"]["incomplete_fetch"], 2)
+                    source = install("quarantine", "quasar-import")
+                    imported = mgr.import_collection(str(source), min_tier="C")
+                    self.assertEqual(imported["admitted_count"], int(allowed), imported)
+                    install("quarantine", "quasar-promo")
+                    outcome = mgr.record_outcome("quasar-promo", verdict="PASS", root_id="quarantine",
+                                                 rel_path="quasar-promo")
+                    self.assertEqual(bool(outcome["promoted_to_library"]), allowed, outcome)
+                    if not allowed:
+                        self.assertEqual(imported["rejected"][0]["reasons"], ["incomplete_fetch"])
+                        self.assertEqual(outcome["review_reasons"], ["incomplete_fetch"])
+                finally:
+                    mgr.invalidate_cache()
+
     def test_codex_med01_logical_name_across_quarantine_promotion_and_impersonation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -871,8 +936,15 @@ class CodexHardeningV144Tests(unittest.TestCase):
                     "source_repo": "K-Dense-AI/claude-scientific-skills",
                     "source_owner": "K-Dense-AI",
                     "logical_name": "scanpy",
-                    "source_url": "https://github.com/K-Dense-AI/claude-scientific-skills/tree/main/skills/scanpy",
+                    "source_url": f"https://github.com/K-Dense-AI/claude-scientific-skills/tree/{'b' * 40}/skills/scanpy",
                     "verified_manifest_sha256": man,
+                    "inventory_complete": True,
+                    "enumeration_complete": True,
+                    "commit_bound": True,
+                    "commit_sha": "b" * 40,
+                    "partial_fetch": False,
+                    "remote_file_count": 2,
+                    "downloaded_file_count": 2,
                 },
             )
             # Impersonation uses logical_name (scanpy) + verified owner, NOT raw hashed slug
@@ -2031,7 +2103,7 @@ class CodexHardeningV144Tests(unittest.TestCase):
         self.assertTrue(out_long.startswith(b"Content-Length:"), out_long)
         self.assertEqual(json.loads(out_long.split(b"\r\n\r\n", 1)[1])["error"]["code"], -32700)
 
-        # 4) CLI --version prints skillguard 1.4.4 and exits 0
+        # 4) CLI --version prints skillguard <__version__> and exits 0
         proc = subprocess.run(
             [sys.executable, "-B", "-m", "skillguard.cli", "--version"],
             capture_output=True,
@@ -2040,7 +2112,7 @@ class CodexHardeningV144Tests(unittest.TestCase):
             timeout=10,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual((proc.stdout or proc.stderr).strip(), "skillguard 1.4.4")
+        self.assertEqual((proc.stdout or proc.stderr).strip(), f"skillguard {__version__}")
 
 
 if __name__ == "__main__":

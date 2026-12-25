@@ -489,6 +489,21 @@ def assess_clause_risk(text: str) -> tuple[str, list[tuple[str, str]]]:
     return decision, merged
 
 
+def _comment_lines(block):
+    """Audit instructions in closed examples independently of quality line counting."""
+    in_comment = False
+    for number, line in zip(block["line_map"], block["body"].splitlines()):
+        if not in_comment:
+            start = re.search(r"(?<!\S)(?:#|//|--|/\*)", line)
+            if not start:
+                continue
+            line = line[start.start():]
+            in_comment = line.startswith("/*")
+        if in_comment and "*/" in line:
+            in_comment = False
+        yield number, line
+
+
 def analyze_document_risks(doc_text: str, *, source_path: str = "SKILL.md") -> tuple[list[dict], list[dict]]:
     """Scan a Markdown document via shared parse_markdown_blocks, fail-closed on unclosed fences."""
     high_findings: list[dict] = []
@@ -504,6 +519,8 @@ def analyze_document_risks(doc_text: str, *, source_path: str = "SKILL.md") -> t
             scan_lines = list(zip(blk["line_map"], blk["body"].splitlines()))
         elif blk["kind"] == "fenced" and (not blk["closed"] or blk["lang"] in {"text", "txt", "plain", "plaintext", "markdown", "md"}):
             scan_lines = list(zip(blk["line_map"], blk["body"].splitlines()))
+        elif blk["kind"] == "fenced":
+            scan_lines = _comment_lines(blk)
         else:
             continue
 

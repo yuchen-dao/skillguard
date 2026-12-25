@@ -563,8 +563,8 @@ class TestR7B4GradingDiscoveryAndMCP(unittest.TestCase):
                 searcher.search_and_vet_online("stripe 集成", max_candidates=2)
             self.assertTrue(captured_anchors)
             self.assertIn("stripe", captured_anchors[0], captured_anchors[0])
-            self.assertIn("integrated", captured_anchors[0], captured_anchors[0])
-            self.assertLess(captured_anchors[0].index("stripe"), captured_anchors[0].index("integrated"), captured_anchors[0])
+            # A dictionary gloss may contribute to ranking but cannot be a primary anchor.
+            self.assertNotIn("integrated", captured_anchors[0], captured_anchors[0])
 
     def test_m16_mcp_envelope_and_full_contract_matrix(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

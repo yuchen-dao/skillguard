@@ -1,0 +1,3702 @@
+[
+  {
+    "case_id": "local-01-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pandas"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-01-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pandas"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-01-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pandas"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-01-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pandas"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-01-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pandas"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-02-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:polars"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-02-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:polars"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-02-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:polars"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-02-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:polars"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-02-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:polars"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-03-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:matplotlib"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-03-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:matplotlib"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-03-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:matplotlib"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-03-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:matplotlib"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-03-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:matplotlib"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-04-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:duckdb"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-04-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:duckdb"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-04-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:duckdb"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-04-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:duckdb"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-04-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:duckdb"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-05-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pytest"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-05-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pytest"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-05-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pytest"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-05-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pytest"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-05-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pytest"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-06-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:sphinx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-06-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:sphinx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-06-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:sphinx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-06-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:sphinx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-06-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:sphinx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-07-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pillow"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-07-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pillow"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-07-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pillow"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-07-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pillow"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-07-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:pillow"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-08-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:xarray"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-08-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:xarray"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-08-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:xarray"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-08-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:xarray"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-08-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:xarray"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-09-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:sqlite"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-09-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:sqlite"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-09-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:sqlite"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-09-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:sqlite"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-09-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:sqlite"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-10-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:openpyxl"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-10-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:openpyxl"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-10-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:openpyxl"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-10-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:openpyxl"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "local-10-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "local:openpyxl"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-01-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/seaborn-skills/main/skills/seaborn"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-01-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/seaborn-skills/main/skills/seaborn"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-01-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/seaborn-skills/main/skills/seaborn"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-01-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/seaborn-skills/main/skills/seaborn"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-01-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/seaborn-skills/main/skills/seaborn"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-02-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/numpy-skills/main/skills/numpy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-02-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/numpy-skills/main/skills/numpy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-02-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/numpy-skills/main/skills/numpy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-02-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/numpy-skills/main/skills/numpy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-02-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/numpy-skills/main/skills/numpy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-03-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/altair-skills/main/skills/altair"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-03-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/altair-skills/main/skills/altair"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-03-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/altair-skills/main/skills/altair"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-03-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/altair-skills/main/skills/altair"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-03-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/altair-skills/main/skills/altair"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-04-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/mkdocs-skills/main/skills/mkdocs"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-04-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/mkdocs-skills/main/skills/mkdocs"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-04-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/mkdocs-skills/main/skills/mkdocs"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-04-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/mkdocs-skills/main/skills/mkdocs"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-04-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/mkdocs-skills/main/skills/mkdocs"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-05-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/jupyter-skills/main/skills/jupyter"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-05-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/jupyter-skills/main/skills/jupyter"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-05-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/jupyter-skills/main/skills/jupyter"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-05-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/jupyter-skills/main/skills/jupyter"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-05-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/jupyter-skills/main/skills/jupyter"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-06-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/scipy-skills/main/skills/scipy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-06-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/scipy-skills/main/skills/scipy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-06-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/scipy-skills/main/skills/scipy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-06-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/scipy-skills/main/skills/scipy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-06-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/scipy-skills/main/skills/scipy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-07-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/networkx-skills/main/skills/networkx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-07-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/networkx-skills/main/skills/networkx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-07-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/networkx-skills/main/skills/networkx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-07-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/networkx-skills/main/skills/networkx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-07-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/networkx-skills/main/skills/networkx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-08-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/sympy-skills/main/skills/sympy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-08-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/sympy-skills/main/skills/sympy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-08-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/sympy-skills/main/skills/sympy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-08-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/sympy-skills/main/skills/sympy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-08-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/sympy-skills/main/skills/sympy"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-09-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/plotly-skills/main/skills/plotly"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-09-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/plotly-skills/main/skills/plotly"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-09-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/plotly-skills/main/skills/plotly"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-09-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/plotly-skills/main/skills/plotly"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-09-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/plotly-skills/main/skills/plotly"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-10-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/geopandas-skills/main/skills/geopandas"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-10-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/geopandas-skills/main/skills/geopandas"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-10-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/geopandas-skills/main/skills/geopandas"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-10-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/geopandas-skills/main/skills/geopandas"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "zh_colloquial-10-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/geopandas-skills/main/skills/geopandas"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-01-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/fastapi-skills/main/skills/fastapi"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/fastapi-overview-skills/main/skills/fastapi-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-01-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/fastapi-skills/main/skills/fastapi"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/fastapi-overview-skills/main/skills/fastapi-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-01-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/fastapi-skills/main/skills/fastapi"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/fastapi-overview-skills/main/skills/fastapi-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-01-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/fastapi-skills/main/skills/fastapi"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/fastapi-overview-skills/main/skills/fastapi-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-01-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/fastapi-skills/main/skills/fastapi"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/fastapi-overview-skills/main/skills/fastapi-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-02-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/flask-skills/main/skills/flask"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/flask-overview-skills/main/skills/flask-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-02-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/flask-skills/main/skills/flask"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/flask-overview-skills/main/skills/flask-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-02-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/flask-skills/main/skills/flask"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/flask-overview-skills/main/skills/flask-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-02-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/flask-skills/main/skills/flask"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/flask-overview-skills/main/skills/flask-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-02-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/flask-skills/main/skills/flask"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/flask-overview-skills/main/skills/flask-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-03-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/vite-skills/main/skills/vite"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/vite-overview-skills/main/skills/vite-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-03-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/vite-skills/main/skills/vite"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/vite-overview-skills/main/skills/vite-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-03-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/vite-skills/main/skills/vite"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/vite-overview-skills/main/skills/vite-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-03-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/vite-skills/main/skills/vite"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/vite-overview-skills/main/skills/vite-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-03-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/vite-skills/main/skills/vite"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/vite-overview-skills/main/skills/vite-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-04-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/rollup-skills/main/skills/rollup"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/rollup-overview-skills/main/skills/rollup-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-04-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/rollup-skills/main/skills/rollup"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/rollup-overview-skills/main/skills/rollup-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-04-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/rollup-skills/main/skills/rollup"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/rollup-overview-skills/main/skills/rollup-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-04-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/rollup-skills/main/skills/rollup"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/rollup-overview-skills/main/skills/rollup-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-04-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/rollup-skills/main/skills/rollup"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/rollup-overview-skills/main/skills/rollup-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-05-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/vue-skills/main/skills/vue"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/vue-overview-skills/main/skills/vue-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-05-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/vue-skills/main/skills/vue"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/vue-overview-skills/main/skills/vue-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-05-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/vue-skills/main/skills/vue"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/vue-overview-skills/main/skills/vue-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-05-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/vue-skills/main/skills/vue"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/vue-overview-skills/main/skills/vue-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-05-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/vue-skills/main/skills/vue"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/vue-overview-skills/main/skills/vue-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-06-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/svelte-skills/main/skills/svelte"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/svelte-overview-skills/main/skills/svelte-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-06-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/svelte-skills/main/skills/svelte"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/svelte-overview-skills/main/skills/svelte-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-06-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/svelte-skills/main/skills/svelte"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/svelte-overview-skills/main/skills/svelte-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-06-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/svelte-skills/main/skills/svelte"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/svelte-overview-skills/main/skills/svelte-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-06-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/svelte-skills/main/skills/svelte"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/svelte-overview-skills/main/skills/svelte-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-07-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/hugo-skills/main/skills/hugo"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/hugo-overview-skills/main/skills/hugo-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-07-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/hugo-skills/main/skills/hugo"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/hugo-overview-skills/main/skills/hugo-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-07-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/hugo-skills/main/skills/hugo"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/hugo-overview-skills/main/skills/hugo-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-07-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/hugo-skills/main/skills/hugo"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/hugo-overview-skills/main/skills/hugo-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-07-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/hugo-skills/main/skills/hugo"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/hugo-overview-skills/main/skills/hugo-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-08-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/jekyll-skills/main/skills/jekyll"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/jekyll-overview-skills/main/skills/jekyll-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-08-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/jekyll-skills/main/skills/jekyll"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/jekyll-overview-skills/main/skills/jekyll-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-08-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/jekyll-skills/main/skills/jekyll"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/jekyll-overview-skills/main/skills/jekyll-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-08-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/jekyll-skills/main/skills/jekyll"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/jekyll-overview-skills/main/skills/jekyll-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-08-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/jekyll-skills/main/skills/jekyll"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/jekyll-overview-skills/main/skills/jekyll-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-09-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/dask-skills/main/skills/dask"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/dask-overview-skills/main/skills/dask-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-09-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/dask-skills/main/skills/dask"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/dask-overview-skills/main/skills/dask-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-09-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/dask-skills/main/skills/dask"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/dask-overview-skills/main/skills/dask-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-09-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/dask-skills/main/skills/dask"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/dask-overview-skills/main/skills/dask-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-09-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/dask-skills/main/skills/dask"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/dask-overview-skills/main/skills/dask-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-10-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/ray-skills/main/skills/ray"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/ray-overview-skills/main/skills/ray-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-10-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/ray-skills/main/skills/ray"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/ray-overview-skills/main/skills/ray-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-10-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/ray-skills/main/skills/ray"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/ray-overview-skills/main/skills/ray-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-10-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/ray-skills/main/skills/ray"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/ray-overview-skills/main/skills/ray-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "neighbor-10-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/ray-skills/main/skills/ray"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": "remote:fixture/ray-overview-skills/main/skills/ray-overview",
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-01-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/ansible-skills/main/skills/ansible"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-01-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/ansible-skills/main/skills/ansible"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-01-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/ansible-skills/main/skills/ansible"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-01-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/ansible-skills/main/skills/ansible"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-01-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/ansible-skills/main/skills/ansible"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-02-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/systemd-skills/main/skills/systemd"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-02-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/systemd-skills/main/skills/systemd"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-02-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/systemd-skills/main/skills/systemd"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-02-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/systemd-skills/main/skills/systemd"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-02-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/systemd-skills/main/skills/systemd"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-03-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/prometheus-skills/main/skills/prometheus"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-03-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/prometheus-skills/main/skills/prometheus"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-03-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/prometheus-skills/main/skills/prometheus"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-03-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/prometheus-skills/main/skills/prometheus"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-03-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/prometheus-skills/main/skills/prometheus"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-04-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/grafana-skills/main/skills/grafana"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-04-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/grafana-skills/main/skills/grafana"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-04-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/grafana-skills/main/skills/grafana"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-04-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/grafana-skills/main/skills/grafana"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-04-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/grafana-skills/main/skills/grafana"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-05-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/kustomize-skills/main/skills/kustomize"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-05-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/kustomize-skills/main/skills/kustomize"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-05-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/kustomize-skills/main/skills/kustomize"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-05-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/kustomize-skills/main/skills/kustomize"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-05-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/kustomize-skills/main/skills/kustomize"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-06-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/rsync-skills/main/skills/rsync"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-06-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/rsync-skills/main/skills/rsync"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-06-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/rsync-skills/main/skills/rsync"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-06-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/rsync-skills/main/skills/rsync"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-06-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/rsync-skills/main/skills/rsync"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-07-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/nginx-skills/main/skills/nginx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-07-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/nginx-skills/main/skills/nginx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-07-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/nginx-skills/main/skills/nginx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-07-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/nginx-skills/main/skills/nginx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-07-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/nginx-skills/main/skills/nginx"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-08-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/postgresql-skills/main/skills/postgresql"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-08-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/postgresql-skills/main/skills/postgresql"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-08-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/postgresql-skills/main/skills/postgresql"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-08-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/postgresql-skills/main/skills/postgresql"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-08-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/postgresql-skills/main/skills/postgresql"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-09-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/cmake-skills/main/skills/cmake"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-09-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/cmake-skills/main/skills/cmake"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-09-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/cmake-skills/main/skills/cmake"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-09-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/cmake-skills/main/skills/cmake"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-09-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/cmake-skills/main/skills/cmake"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": true
+  },
+  {
+    "case_id": "good_notes-10-1",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/meson-skills/main/skills/meson"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-10-2",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/meson-skills/main/skills/meson"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-10-3",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/meson-skills/main/skills/meson"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-10-4",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/meson-skills/main/skills/meson"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "good_notes-10-5",
+    "expected": "resolved",
+    "allowed_ids": [
+      "remote:fixture/meson-skills/main/skills/meson"
+    ],
+    "allowed_tiers": [
+      "A",
+      "B"
+    ],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-01-1",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-01-2",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-01-3",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-01-4",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-01-5",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-02-1",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-02-2",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-02-3",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-02-4",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-02-5",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-03-1",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-03-2",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-03-3",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-03-4",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-03-5",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-04-1",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-04-2",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-04-3",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-04-4",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-04-5",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-05-1",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-05-2",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-05-3",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-05-4",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-05-5",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-06-1",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-06-2",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-06-3",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-06-4",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-06-5",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-07-1",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-07-2",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-07-3",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-07-4",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-07-5",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-08-1",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-08-2",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-08-3",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-08-4",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-08-5",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-09-1",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-09-2",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-09-3",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-09-4",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-09-5",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-10-1",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-10-2",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-10-3",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-10-4",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "outside-10-5",
+    "expected": "abstain",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": null,
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-01-1",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-01-2",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-01-3",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-01-4",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-01-5",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-02-1",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-02-2",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-02-3",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-02-4",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-02-5",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-03-1",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-03-2",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-03-3",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-03-4",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-03-5",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-04-1",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-04-2",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-04-3",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-04-4",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-04-5",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-05-1",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-05-2",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-05-3",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-05-4",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-05-5",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-06-1",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-06-2",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-06-3",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-06-4",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-06-5",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-07-1",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-07-2",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-07-3",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-07-4",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-07-5",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-08-1",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-08-2",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-08-3",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-08-4",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-08-5",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-09-1",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-09-2",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-09-3",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-09-4",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-09-5",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "rate_limited",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-10-1",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-10-2",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-10-3",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-10-4",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  },
+  {
+    "case_id": "unavailable-10-5",
+    "expected": "unavailable",
+    "allowed_ids": [],
+    "allowed_tiers": [],
+    "expected_availability": "fetch_incomplete",
+    "known_fluff": null,
+    "plain_document": false
+  }
+]

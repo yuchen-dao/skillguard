@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import os
 import sys
 from typing import Any
 
 from . import __version__
+from .decision_contract import DECISION_ENUMS, LEAF_ENUMS
+from .semantic_provider import project_semantic_status
 from .library_manager import SkillLibraryManager
+from .local_search_hints import MAX_SEARCH_HINTS, MAX_SEARCH_HINT_LENGTH
 
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18"}
 
@@ -30,6 +34,11 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "items": {"type": "string"},
                     "description": "Optional extra technical keywords to sharpen discovery.",
                 },
+                "search_hints": {
+                    "type": "array", "maxItems": MAX_SEARCH_HINTS, "uniqueItems": True,
+                    "items": {"type": "string", "minLength": 1, "maxLength": MAX_SEARCH_HINT_LENGTH},
+                    "description": "Optional public English technical terms for local ties and supplemental discovery. Up to four words each, 256 ASCII bytes total. May be sent to GitHub when online. Never include private information.",
+                },
                 "enable_online_search": {
                     "type": "boolean",
                     "default": True,
@@ -38,7 +47,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "use_llm": {
                     "type": "boolean",
                     "default": False,
-                    "description": "Optional lightweight LLM query expansion (requires SKILLGUARD_LLM_API_KEY or OPENAI_API_KEY).",
+                    "description": "Optional query hint from a host-injected cooperative SemanticProvider; disabled by default. No model or API credentials are configured by this flag.",
                 },
                 "sub_category": {
                     "type": "string",
@@ -93,8 +102,9 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "record_skill_outcome",
         "description": (
-            "Record real task execution feedback (PASS or FAIL) for a skill. Promotes proven quarantined online skills into "
-            "the permanent local library as A-tier, or demotes skills that hurt task outcomes to C-tier."
+            "Record caller-reported task feedback (PASS or FAIL), not a sandbox run or publisher attestation. "
+            "Reported success for document-only skills is not execution evidence or grounds for automatic promotion. "
+            "Existing eligibility and negative outcome rules still apply."
         ),
         "inputSchema": {
             "type": "object",
@@ -148,7 +158,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "properties": {
                 "skill_id": {
                     "type": "string",
-                    "description": "Canonical skill ID or name from the brief's omitted sections TOC.",
+                    "description": "Copy selected.skill_id or the omitted-sections hint; a raw dot is not a skill ID.",
                 },
                 "section": {
                     "type": "string",
@@ -165,7 +175,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "rel_path": {
                     "type": "string",
-                    "description": "Optional canonical relative path inside root_id, paired with root_id.",
+                    "description": "Optional canonical relative path paired with root_id. For a mounted root, copy the pair and the opaque skill_id from resolve.",
                 },
             },
             "required": ["skill_id", "section"],
@@ -174,12 +184,131 @@ TOOLS_SPEC: list[dict[str, Any]] = [
 ]
 
 
+_PUBLIC_FIELDS = frozenset({
+    "path", "root_id", "rel_path", "source_url", "quality_tier", "score", "substance_score",
+    "name", "audit_status", "reason", "demotion_reasons", "review_reasons", "requires_fetch", "source_origin",
+    "audited_body_available", "owner", "repo", "branch", "prefix", "commit_sha", "status",
+    "inventory_complete", "repo_tree_truncated", "partial_fetch", "remote_file_count", "downloaded_file_count", "skill_id",
+}) | frozenset(LEAF_ENUMS)
+_CANDIDATE_GROUPS = {
+    "quarantined_blocked", "quarantined", "blocked", "review", "skipped_low_tier_fluff", "skipped_incomplete_fetch",
+    "skipped_low_tier", "unvetted", "offline_snapshot_candidates", "candidates", "shortlist", "selected", "alternatives",
+}
+
+
+def project_prompt_safe_result(result):
+    """Project untrusted candidate records before serializing tool output."""
+    def clean(key, text):
+        if key == "reason":
+            return "Request failed"
+        limit = 300 if key in {"source_url", "target", "url"} and text.startswith(("https://", "http://")) else (
+            140 if key in {"review_reasons", "demotion_reasons", "summary"} else 80)
+        return re.sub(r"[\x00-\x1f\x7f]", "", text)[:limit]
+
+    def project(value, group=""):
+        if isinstance(value, list):
+            return [project(item, group) for item in value]
+        if not isinstance(value, dict):
+            if isinstance(value, str) and group in _PUBLIC_FIELDS | {"summary", "target", "url", "logical_name"}:
+                return clean(group, value)
+            return value
+        assessment = value.get("assessment")
+        if isinstance(assessment, dict) and (
+            group == "unvetted" or "source_url" in value or group in _CANDIDATE_GROUPS
+            or assessment.get("quality_tier") == "D"
+        ):
+            value = {**value, **{k: assessment[k] for k in ("quality_tier", "audit_status", "review_reasons")
+                                 if k in assessment and k not in value}}
+        if value.get("source_type") == "local" and value.get("quality_tier") == "D":
+            value = {"audit_status": "blocked", **value}
+        brief = value.get("brief")
+        offline = group == "offline_snapshot_candidates" or value.get("source_origin") == "offline_snapshot" or value.get("requires_fetch")
+        unsafe = (
+            value.get("quality_tier") == "D" or value.get("vetted") is False
+            or value.get("quarantined") is True or value.get("blocked") is True
+            or value.get("unvetted") is True or value.get("audit_status") == "D"
+            or value.get("source_origin") in {"quarantined", "unvetted", "blocked"}
+            or bool(value.get("review_reasons"))
+            or (isinstance(assessment, dict) and (assessment.get("quality_tier") == "D"
+                or assessment.get("audit_status") in {"blocked", "D"} or bool(assessment.get("review_reasons"))))
+            or value.get("status") in {"blocked", "unvetted", "quarantined", "skipped_low_tier"}
+            or (offline and "candidates" not in value)
+        )
+        if unsafe or group in _CANDIDATE_GROUPS or "source_url" in value or ("path" in value and "description" in value):
+            record = {}
+            if "promoted_to_library" in value and value["promoted_to_library"] is None:
+                record["promoted_to_library"] = None
+            for key in _PUBLIC_FIELDS.intersection(value):
+                field = value[key]
+                if key in LEAF_ENUMS:
+                    if key == "documentation_form" and (unsafe or value.get("quality_tier") not in {"A", "B"}):
+                        field = "not_determined"
+                    if isinstance(field, str) and field in LEAF_ENUMS[key]:
+                        record[key] = field
+                    continue
+                if isinstance(field, (str, int, float, bool)) or field is None:
+                    record[key] = clean(key, field) if isinstance(field, str) else field
+                elif key in {"demotion_reasons", "review_reasons"} and isinstance(field, list):
+                    record[key] = [clean(key, item) for item in field if isinstance(item, str)]
+            if not unsafe and type(value.get("execution_grounded")) is bool:
+                record["execution_grounded"] = value["execution_grounded"]
+            if offline:
+                record.update(requires_fetch=True, audited_body_available=False,
+                              candidate_state="review_pending", quality_status="not_determined")
+            if (not unsafe and group in {"selected", "alternatives"}
+                    and isinstance(brief, dict) and brief.get("allowed") is True
+                    and brief.get("quality_tier", "A") in ("A", "B", "C")
+                    and not brief.get("review_reasons")
+                    and value.get("quality_tier", brief.get("quality_tier")) in {"A", "B", "C"}):
+                record["brief"] = {
+                    k: v for k, v in brief.items()
+                    if k in {"allowed", "sliced", "quality_tier", "brief_markdown", "full_package_tokens",
+                             "injected_tokens", "tokens_saved", "savings_pct", "substance_score"}
+                    and (isinstance(v, (bool, int, float)) or (k in {"brief_markdown", "quality_tier"} and isinstance(v, str)))
+                }
+                for key in ("abs_path", "logical_name"):
+                    if isinstance(value.get(key), str):
+                        record[key] = clean(key, value[key])
+            return record
+        output = {}
+        for key, item in value.items():
+            if key in {"raw_error", "raw_error_body", "error_body", "response_body", "raw_body",
+                       "skill_md", "raw_skill_md", "remote_error", "description", "body"}:
+                continue
+            if key == "decision":
+                if isinstance(item, dict):
+                    output[key] = {k: v for k, v in item.items() if k in DECISION_ENUMS
+                                   and isinstance(v, str) and v in DECISION_ENUMS[k]}
+            elif key == "semantic":
+                output[key] = project_semantic_status(item)
+            elif key in LEAF_ENUMS:
+                if isinstance(item, str) and item in LEAF_ENUMS[key]:
+                    output[key] = item
+            elif key == "reason":
+                output[key] = "Request failed"
+            elif key == "errors" and item:
+                output[key] = ["Request failed"]
+            elif key == "error" and item:
+                output[key] = "Request failed"
+            else:
+                output[key] = project(item, "unvetted" if key == "skills" and value.get("source_type") == "github" else key)
+        return output
+
+    return project(result)
+
+
 class SkillGuardMCPServer:
     def __init__(self, manager: SkillLibraryManager | None = None) -> None:
         self.manager = manager or SkillLibraryManager()
 
     def _call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        return project_prompt_safe_result(self._dispatch_tool(name, args))
+
+    def _dispatch_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "resolve_skill_for_task":
+            for flag in ("use_llm", "enable_online_search"):
+                if flag in args and type(args[flag]) is not bool:
+                    raise ValueError(f"{flag} must be a boolean")
             return self.manager.resolve_for_task(
                 task=str(args["task"]),
                 keywords=tuple(args.get("keywords") or ()),
@@ -188,6 +317,7 @@ class SkillGuardMCPServer:
                 sub_category=args.get("sub_category"),
                 min_tier=str(args.get("min_tier", "B")),
                 token_budget=int(args.get("token_budget", 1400)),
+                **({"search_hints": args["search_hints"]} if "search_hints" in args else {}),
             )
         if name == "inspect_skill":
             return self.manager.inspect_target(
@@ -296,6 +426,16 @@ class SkillGuardMCPServer:
                             "error": {"code": -32602, "message": "Invalid params: 'arguments' must be a JSON object"},
                         }
                     targs = raw_args
+                if tname == "resolve_skill_for_task":
+                    for flag in ("use_llm", "enable_online_search"):
+                        if flag in targs and type(targs[flag]) is not bool:
+                            return {"jsonrpc": "2.0", "id": msg_id, "error": {
+                                "code": -32602, "message": f"Invalid params: '{flag}' must be a boolean"}}
+                    if "search_hints" in targs:
+                        raw_hints = targs["search_hints"]
+                        if not isinstance(raw_hints, list) or any(type(x) is not str for x in raw_hints):
+                            return {"jsonrpc": "2.0", "id": msg_id, "error": {
+                                "code": -32602, "message": "Invalid params: 'search_hints' must be an array of strings"}}
                 if tname == "read_skill_section" and "max_tokens" in targs:
                     mt = targs["max_tokens"]
                     if isinstance(mt, bool) or not isinstance(mt, int) or mt <= 0:
@@ -312,7 +452,7 @@ class SkillGuardMCPServer:
                         return {
                             "jsonrpc": "2.0",
                             "id": msg_id,
-                            "error": {"code": -32602, "message": str(exc)},
+                            "error": {"code": -32602, "message": "Invalid min_tier"},
                         }
                 try:
                     payload = self._call_tool(tname, targs)
@@ -322,7 +462,7 @@ class SkillGuardMCPServer:
                     }
                 except Exception as exc:
                     result = {
-                        "content": [{"type": "text", "text": json.dumps({"error": str(exc)}, ensure_ascii=False)}],
+                        "content": [{"type": "text", "text": json.dumps({"error": "Tool execution failed"}, ensure_ascii=False)}],
                         "isError": True,
                     }
             else:
@@ -336,7 +476,7 @@ class SkillGuardMCPServer:
             return {
                 "jsonrpc": "2.0",
                 "id": msg_id,
-                "error": {"code": -32603, "message": str(exc)},
+                "error": {"code": -32603, "message": "Request failed"},
             }
 
     def serve_stdio(self) -> None:

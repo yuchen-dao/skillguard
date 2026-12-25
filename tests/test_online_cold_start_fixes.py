@@ -206,6 +206,7 @@ class OnlineColdStartPlanTests(unittest.TestCase):
                 if "TouKenAI/TK-koubo-video/git/trees/" in url:
                     tree_fetches.append("TK-koubo-video")
                     return {
+                        "truncated": False,
                         "tree": [
                             {"type": "blob", "path": "skills/TK-koubo-video/SKILL.md", "size": 180},
                             {"type": "blob", "path": "skills/TK-koubo-video/references/notes.md", "size": 40},
@@ -214,6 +215,7 @@ class OnlineColdStartPlanTests(unittest.TestCase):
                 if "remotion-dev/skills/git/trees/" in url:
                     tree_fetches.append("remotion-dev")
                     return {
+                        "truncated": False,
                         "tree": [
                             {"type": "blob", "path": "skills/remotion/SKILL.md", "size": 240},
                             {"type": "blob", "path": "skills/remotion/scripts/render.py", "size": 120},

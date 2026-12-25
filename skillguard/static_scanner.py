@@ -5501,8 +5501,10 @@ def scan_hygiene_and_context(doc_text: str, fields: dict, files_bytes: dict[str,
     total_bytes = skill_md_bytes + ancillary_bytes
     # Build structured chunks (frontmatter full desc + H2 sections) for multi-chunk reranking
     body_without_fm = re.sub(r"^---\s*\n.*?\n---(?:\s|$)", "", doc_text, count=1, flags=re.S).strip()
-    fenced_blocks = re.findall(r"^```[^\r\n]*\r?\n(.*?)^```[ \t]*\r?$", body_without_fm, re.M | re.S)
-    non_empty_blocks = [b for b in fenced_blocks if b.strip()]
+    # Count only nonempty, closed fenced examples recognized by the existing audit parser.
+    # This is a quality signal only; neither the parser nor any blocking rule changes.
+    non_empty_blocks = [b["body"] for b in parse_markdown_blocks(body_without_fm)
+                        if b["kind"] == "fenced" and b["closed"] and b["body"].strip()]
     code_block_count = len(non_empty_blocks)
     code_block_lines = sum(
         sum(1 for ln in blk.splitlines() if ln.strip()) for blk in non_empty_blocks
@@ -5529,6 +5531,13 @@ def scan_hygiene_and_context(doc_text: str, fields: dict, files_bytes: dict[str,
         re.I,
     )
     hype_buzzword_count = len(hype_buzzword_re.findall(doc_text))
+    affirmative_hype_count = hype_buzzword_count
+    if hype_buzzword_count >= 3:
+        from .knowledge_evidence import is_negative_example
+        affirmative_hype_count = sum(
+            len(hype_buzzword_re.findall(line)) for line in doc_text.splitlines()
+            if not is_negative_example(line)
+        )
 
     name_str = str(fields.get("name") or "").replace("-", " ").replace("_", " ")
     desc_str = str(fields.get("description") or "").strip()
@@ -5556,6 +5565,7 @@ def scan_hygiene_and_context(doc_text: str, fields: dict, files_bytes: dict[str,
         "code_block_lines": code_block_lines,
         "concrete_action_count": concrete_action_count,
         "hype_buzzword_count": hype_buzzword_count,
+        "affirmative_hype_count": affirmative_hype_count,
         "doc_chunks": chunks,
     }
     return hygiene, context_profile

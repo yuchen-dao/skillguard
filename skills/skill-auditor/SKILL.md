@@ -43,7 +43,8 @@ python -m skillguard.cli status
 
 ## Verification
 
-- Verify `inspect_skill` outputs `quality_tier` (`A` / `B` / `C` / `D`), `sub_tier`, `purpose_profile.hierarchy_path`, and empty `review_reasons` before approving adoption.
+- Verify `inspect_skill` outputs `quality_tier` (`A` / `B` / `C` / `D`), `sub_tier` (`A_verified`, `B_grounded`, `B_knowledge`, `C_fluff`, `C_fragile`, `D_blocked`), `purpose_profile.hierarchy_path`, and empty `review_reasons` before approving adoption.
+- Online-origin packages require bound immutable provenance (`inventory_complete`, `enumeration_complete`, `commit_bound`, and 40-hex `commit_sha`) consistently across selection, import, promotion, and `read_skill_section`.
 - Run `verify_skill_sandbox` on shortlisted Python/CLI skills to confirm syntax compilation, `--help` contract checks, and unit test execution pass without filesystem mutations.
 
 ## Limitations & Error Handling

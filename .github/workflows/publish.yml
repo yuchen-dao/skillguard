@@ -211,8 +211,8 @@ jobs:
               if len(top_dirs) != 1:
                   raise SystemExit(f"Expected exactly 1 top-level sdist dir, got {top_dirs}")
               sdist_root = os.path.join(tmp, top_dirs[0])
-              if not os.path.isfile(os.path.join(sdist_root, "RELEASE_NOTES_v1.4.4.md")):
-                  raise SystemExit("Missing RELEASE_NOTES_v1.4.4.md in unpacked sdist")
+              if not os.path.isfile(os.path.join(sdist_root, "RELEASE_NOTES_v1.5.0.md")):
+                  raise SystemExit("Missing RELEASE_NOTES_v1.5.0.md in unpacked sdist")
               env = dict(os.environ)
               env.pop("PYTHONPATH", None)
               ver_args = [sys.executable, "-B", "scripts/check_release_version.py"]

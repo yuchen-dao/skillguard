@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import hashlib
 import json
 import os
@@ -79,16 +80,67 @@ def urlopen_resilient(
     raise RuntimeError("No SSL contexts available")
 
 
+def github_resource(url):
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    if parsed.hostname != "api.github.com":
+        return None
+    return "search" if parsed.path.startswith("/search/") else "core"
+
+
+@dataclass
+class RequestBudget:
+    max_search_requests: int = 2
+    max_core_requests: int = 3
+    max_wall_seconds: float = 15.0
+    negative_cache_ttl: int = 1800
+    search_requests: int = field(default=0, init=False)
+    core_requests: int = field(default=0, init=False)
+    search_exhausted: bool = field(default=False, init=False)
+    core_exhausted: bool = field(default=False, init=False)
+    wall_exhausted: bool = field(default=False, init=False)
+    incomplete: bool = field(default=False, init=False)
+    rate_limit_resources: list[str] = field(default_factory=list, init=False)
+    started: float = field(default_factory=lambda: time.monotonic(), init=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+
+    def note_rate_limit(self, resource: str) -> None:
+        with self._lock:
+            if resource not in self.rate_limit_resources:
+                self.rate_limit_resources.append(resource)
+
+    def reserve(self, url: str, timeout: float) -> float:
+        with self._lock:
+            left = self.max_wall_seconds - (time.monotonic() - self.started)
+            resource = github_resource(url)
+            if left <= 0:
+                self.wall_exhausted = True
+                raise TimeoutError("Online wall budget exhausted")
+            if resource:
+                counter = resource + "_requests"
+                used = getattr(self, counter)
+                if used >= getattr(self, "max_" + counter):
+                    setattr(self, resource + "_exhausted", True)
+                    raise TimeoutError("Online request budget exhausted")
+                setattr(self, counter, used + 1)
+            return min(timeout, left)
+
+
 class DiskHTTPCache:
     """Thread-safe ETag + TTL disk cache for GitHub API JSON and raw blobs."""
 
-    def __init__(self, cache_dir: Path) -> None:
+    def __init__(self, cache_dir: Path, *, before_request=None, on_response=None, on_error=None,
+                 on_http_error=None) -> None:
         self.cache_dir = Path(cache_dir)
         self._lock = threading.Lock()
-        self.last_response_headers: dict[str, str] = {}
+        self.before_request = before_request
+        self.on_response = on_response
+        self.on_error = on_error
+        self.on_http_error = on_http_error
 
-    def _entry_paths(self, url: str) -> tuple[Path, Path]:
-        digest = hashlib.sha256(url.encode("utf-8")).hexdigest()
+    def _entry_paths(self, url: str, headers=None) -> tuple[Path, Path]:
+        scope = sorted((k.lower(), v) for k, v in (headers or {}).items() if k.lower() in {"accept", "authorization"})
+        digest = hashlib.sha256((url + repr(scope)).encode("utf-8")).hexdigest()
         return self.cache_dir / f"{digest}.meta.json", self.cache_dir / f"{digest}.bin"
 
     def _read_entry(self, meta_path: Path, bin_path: Path) -> tuple[dict | None, bytes | None]:
@@ -124,7 +176,7 @@ class DiskHTTPCache:
         ttl_seconds: int = 21_600,
         max_bytes: int | None = None,
     ) -> bytes:
-        meta_path, bin_path = self._entry_paths(url)
+        meta_path, bin_path = self._entry_paths(url, headers)
         with self._lock:
             meta, cached_body = self._read_entry(meta_path, bin_path)
 
@@ -134,6 +186,8 @@ class DiskHTTPCache:
             if age < ttl_seconds:
                 return cached_body[:max_bytes] if max_bytes is not None else cached_body
 
+        if self.before_request:
+            timeout = self.before_request(url, timeout)
         req_headers = dict(headers or {})
         if meta and meta.get("etag") and cached_body is not None:
             req_headers["If-None-Match"] = str(meta["etag"])
@@ -141,13 +195,20 @@ class DiskHTTPCache:
         req = urllib.request.Request(url, headers=req_headers, method="GET")
         try:
             body, resp_headers, status = urlopen_resilient(req, timeout=timeout, max_bytes=max_bytes)
-        except Exception:
+        except Exception as exc:
+            if self.on_error:
+                self.on_error()
+            if self.on_response and getattr(exc, "code", None) in (403, 429):
+                self.on_response(url, dict(exc.headers or {}), exc.code)
+                if self.on_http_error:
+                    self.on_http_error(exc, url)
+                raise
             if cached_body is not None:
                 return cached_body[:max_bytes] if max_bytes is not None else cached_body
             raise
 
-        with self._lock:
-            self.last_response_headers = resp_headers
+        if self.on_response:
+            self.on_response(url, resp_headers, status)
 
         if status == 304 and cached_body is not None:
             updated_meta = {

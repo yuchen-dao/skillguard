@@ -1,6 +1,6 @@
 """SkillGuard: Anti-Fluff Agent Skill Vetting Gateway & Local/Online Discovery Engine."""
 
-__version__ = "1.4.4"
+__version__ = "1.5.0"
 
 from .context_trimmer import build_token_efficient_brief
 from .engine import ContentAddressedCache, ProgressiveEvaluationPipeline, SCHEMA_VERSION, assess_skill

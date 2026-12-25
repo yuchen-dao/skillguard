@@ -10,12 +10,16 @@ import sqlite3
 import sys
 
 from . import __version__
+from .bilingual_dict import cedict_install_dir, cedict_status
+from .cedict_asset import import_dictionary
 from .client_init import apply_ops, plan_init
+from .document_review import review_document
 from .engine import ProgressiveEvaluationPipeline, assess_skill, VENDOR_RULES_DIR
 from .library_manager import SkillLibraryManager
 from .mcp_server import SkillGuardMCPServer, main as mcp_main
 from .online_discovery import default_public_index_path
 from .paths import get_cache_breakdown_bytes, get_cache_layout, resolve_asset_path
+from .shard_syncer import local_signed_snapshot_status
 
 
 def _emit_cli_error(exc: Exception, *, as_json: bool = False, target: str | None = None) -> int:
@@ -50,6 +54,10 @@ def main(argv: list[str] | None = None) -> int:
     p_ins.add_argument("target", type=str)
     p_ins.add_argument("--json", action="store_true")
 
+    p_review = sub.add_parser("review-document", help="Read-only editorial feedback on a local .md/.txt document (not skill admission).")
+    p_review.add_argument("path", type=Path)
+    p_review.add_argument("--json", action="store_true")
+
     p_cat = sub.add_parser("catalog", help="Evaluate all skills in a local directory.")
     p_cat.add_argument("path", type=Path)
     p_cat.add_argument("--cache", type=Path, default=None)
@@ -59,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     p_res = sub.add_parser("resolve", help="Resolve the best vetted skill for a task (local library + optional online GitHub).")
     p_res.add_argument("task", type=str)
     p_res.add_argument("--online", action="store_true", help="Allow live online GitHub discovery if local library has no match.")
-    p_res.add_argument("--llm", action="store_true", help="Enable optional LLM query refinement (uses SKILLGUARD_LLM_API_KEY).")
+    p_res.add_argument("--llm", action="store_true", help="Request optional host-injected query planning (stock CLI has no provider; deterministic fallback).")
     p_res.add_argument("--min-tier", choices=["A", "B", "C"], default="B")
     p_res.add_argument("--sub-category", default=None)
     p_res.add_argument("--budget", type=int, default=1400)
@@ -89,6 +97,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("serve-mcp", help="Run the Stdio MCP JSON-RPC 2.0 server.")
     sub.add_parser("mcp", help="Run the Stdio MCP JSON-RPC 2.0 server (alias for serve-mcp).")
     sub.add_parser("doctor", help="Check packaged assets, writable cache dir, and runtime environment.")
+    p_dict = sub.add_parser("import-cedict", help="Install a manually obtained local CC-CEDICT .txt/.gz; no network access.")
+    p_dict.add_argument("source", type=Path)
+    p_dict.add_argument("--data-version", required=True, help="User-reported release/version label of the supplied data.")
+    p_dict.add_argument("--source-sha256", help="Optional independently obtained SHA-256 for the original file.")
+    p_dict.add_argument("--output-dir", type=Path, help="Destination directory (default: active model directory).")
+    p_dict.add_argument("--replace", action="store_true", help="Explicitly replace an existing, different dictionary asset.")
 
     p_init = sub.add_parser(
         "init",
@@ -143,6 +157,18 @@ def main(argv: list[str] | None = None) -> int:
             if rep["spec_warnings"]:
                 print(f"  [YEL] Warning : {', '.join(sorted({w['rule'] for w in rep['spec_warnings']}))}")
         return 0
+
+    if args.command == "review-document":
+        out = review_document(args.path)
+        if args.json:
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+        else:
+            print(f"Document editorial review: {out['status']} ({out['reason']})")
+            print(f"  Characterization: {out['classification']}")
+            print(f"  Observations: {', '.join(out['observed_dimensions']) or 'none'}")
+            print(f"  Review next: {', '.join(out['review_next']) or 'none'}")
+            print("  Advisory only; does not evaluate or authorize skill admission or execution.")
+        return 0 if out["status"] == "reviewed" else 2
 
     if args.command == "catalog":
         try:
@@ -205,6 +231,16 @@ def main(argv: list[str] | None = None) -> int:
             print(report)
         return code
 
+    if args.command == "import-cedict":
+        try:
+            out = import_dictionary(args.source.expanduser(), args.output_dir.expanduser() if args.output_dir else cedict_install_dir(),
+                                    data_version=args.data_version, source_sha256=args.source_sha256,
+                                    replace=args.replace)
+        except (ValueError, OSError) as exc:
+            return _emit_cli_error(exc, as_json=True)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
     if args.command == "doctor":
         snap_path = default_public_index_path()
         try:
@@ -265,6 +301,11 @@ def main(argv: list[str] | None = None) -> int:
             "snapshot_path": str(snap_path) if snap_path else None,
             "snapshot_exists": bool(snap_path and snap_path.is_file()),
             "snapshot_generated_at_utc": snap_generated_at,
+            "signed_index": local_signed_snapshot_status(
+                os.getenv("SKILLGUARD_SIGNED_INDEX_DIR") or None,
+                os.getenv("SKILLGUARD_SIGNED_INDEX_PUBLIC_KEY_FILE") or None,
+            ),
+            "cedict": cedict_status(),
             "vendor_rules_dir": str(VENDOR_RULES_DIR),
             "vendor_rules_exists": VENDOR_RULES_DIR.is_dir(),
             "rules_asset_path": str(rules_path) if rules_path else None,
@@ -298,6 +339,13 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.budget <= 0:
                 raise ValueError("--budget must be a positive integer")
+            if args.llm:
+                from .openai_provider import OpenAIQueryProvider
+                from .semantic_provider import SemanticPlanner
+
+                provider = OpenAIQueryProvider.from_env()
+                if provider is not None:
+                    mgr.searcher.semantic_planner = SemanticPlanner(provider)
             out = mgr.resolve_for_task(
                 args.task,
                 enable_online_search=args.online,

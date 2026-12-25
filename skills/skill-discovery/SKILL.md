@@ -11,8 +11,9 @@ Use the `skillguard_engine` MCP tools or `skillguard` CLI whenever a task involv
 ## Prerequisites
 
 - Ensure `skillguard` plugin MCP server (`skillguard_engine`) is active, or run via `python -m skillguard.cli`.
-- Optional: set `GITHUB_TOKEN` or `SKILLGUARD_GITHUB_TOKEN` to raise GitHub REST search rate limits from 60/hr to 5,000/hr.
-- Optional: run the SkillGuard repository's `bootstrap_models.py --profile multilingual` helper (from the checkout root) for offline native cross-lingual retrieval.
+- `v1.5.0` bundles the Ed25519 publisher public key (syncing signed `index-latest` shards without hitting 60/hr anonymous Core limits for indexed hubs) and 125,640 CC-CEDICT entries for offline Chinese-English bridging.
+- Optional: set `GITHUB_TOKEN` or `SKILLGUARD_GITHUB_TOKEN` to raise GitHub REST search rate limits for out-of-index live repo discovery.
+- Optional: run `skillguard doctor` to verify bundled CC-CEDICT and `signed_index` status without network calls.
 
 ## MCP & CLI Usage Examples
 

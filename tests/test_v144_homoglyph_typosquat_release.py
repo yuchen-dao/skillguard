@@ -1106,7 +1106,10 @@ class HomoglyphTyposquatReleaseV144Tests(unittest.TestCase):
             alt = Path(tmp) / "alt_sg"
             fake_home = Path(tmp) / "fake_home"
             with mock.patch.dict("os.environ", {"SKILLGUARD_HOME": str(alt), "SKILLGUARD_MODEL_DIR": "", "USERPROFILE": str(fake_home), "HOME": str(fake_home)}):
-                cedict_path = bilingual_dict.resolve_cedict_path()
+                self.assertEqual(bilingual_dict.cedict_install_dir(), alt.resolve() / "models")
+                # Test the intentionally absent-data scenario, not the new packaged fallback.
+                with mock.patch.object(bilingual_dict, "__file__", str(Path(tmp) / "unbundled" / "skillguard" / "bilingual_dict.py")):
+                    cedict_path = bilingual_dict.resolve_cedict_path()
                 self.assertIsNotNone(cedict_path)
                 self.assertEqual(
                     cedict_path.resolve(),

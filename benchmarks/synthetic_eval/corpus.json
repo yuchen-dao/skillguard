@@ -1,0 +1,452 @@
+[
+  {
+    "split": "holdout",
+    "family": "pandas",
+    "id": "pandas",
+    "placement": "local",
+    "description": "Pandas dataframe cleanup",
+    "body": "---\nname: pandas\ndescription: Pandas dataframe cleanup.\n---\n# Pandas dataframe cleanup\n\nRead a table into a dataframe; preserve row order and verify dtypes.\n\n## Workflow\nBegin with a small local sample. Read a table into a dataframe; preserve row order and verify dtypes. Use drop_duplicates for identifiers and keep='last' for latest observations. For calendar aggregation set a DatetimeIndex, then resample('D').sum(). Use dropna(subset=['price']) to keep other incomplete columns. Use groupby('category')['amount'].median(); for a reshaped result use pivot(index='year',columns='quarter',values='amount'). Record the expected result before comparing changes.\n\n## Example\n```python\ndf.drop_duplicates(subset=['id'], keep='last')\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\npandas applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "polars",
+    "id": "polars",
+    "placement": "local",
+    "description": "Polars expression pipelines",
+    "body": "---\nname: polars\ndescription: Polars expression pipelines.\n---\n# Polars expression pipelines\n\nUse expressions for column operations; collect lazy frames only at the final boundary.\n\n## Workflow\nBegin with a small local sample. Use expressions for column operations; collect lazy frames only at the final boundary. Aggregate with group_by('category').agg(pl.col('amount').sum()), and scan_parquet followed by select for lazy queries. Convert strings via str.strptime(pl.Date). Use drop_nulls(subset=['amount']) on the affected columns. For merge operations cast both key columns to the same integer type before join. Record the expected result before comparing changes.\n\n## Example\n```python\ndf.select(pl.col('amount').sum())\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\npolars applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "matplotlib",
+    "id": "matplotlib",
+    "placement": "local",
+    "description": "Matplotlib chart layout",
+    "body": "---\nname: matplotlib\ndescription: Matplotlib chart layout.\n---\n# Matplotlib chart layout\n\nCreate axes explicitly, label units and verify visual legends.\n\n## Workflow\nBegin with a small local sample. Create axes explicitly, label units and verify visual legends. Use plt.subplots(2,1,sharex=True). Set labels with set_xlabel/set_ylabel including units. Use matplotlib.dates.DateFormatter for dates. Move legend with bbox_to_anchor, and pass bbox_inches='tight' when saving. Record the expected result before comparing changes.\n\n## Example\n```python\nax.set_ylabel('Temperature (C)')\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nmatplotlib applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "duckdb",
+    "id": "duckdb",
+    "placement": "local",
+    "description": "DuckDB analytical SQL",
+    "body": "---\nname: duckdb\ndescription: DuckDB analytical SQL.\n---\n# DuckDB analytical SQL\n\nInspect schemas before aggregating local CSV or Parquet data; limit sample rows.\n\n## Workflow\nBegin with a small local sample. Inspect schemas before aggregating local CSV or Parquet data; limit sample rows. Use read_csv_auto for a local sample and read_parquet for column projection. Aggregate with GROUP BY; window functions AVG(amount) OVER (ORDER BY day ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) and ROW_NUMBER() OVER (ORDER BY id) give rolling statistics and stable numbering. Record the expected result before comparing changes.\n\n## Example\n```python\ncon.sql('SELECT category, count(*) FROM sales GROUP BY category')\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nduckdb applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "pytest",
+    "id": "pytest",
+    "placement": "local",
+    "description": "Pytest unit tests",
+    "body": "---\nname: pytest\ndescription: Pytest unit tests.\n---\n# Pytest unit tests\n\nUse fixtures for isolated test data and parameterize repeated checks.\n\n## Workflow\nBegin with a small local sample. Use fixtures for isolated test data and parameterize repeated checks. Use @pytest.mark.parametrize for independent inputs, tmp_path for filesystem samples, pytest.raises(ValueError) for invalid entries, and pytest.approx for floating point comparisons. Select test by file.py::test_name during local testing. Record the expected result before comparing changes.\n\n## Example\n```python\nassert sorted([3, 1]) == [1, 3]\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\npytest applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "sphinx",
+    "id": "sphinx",
+    "placement": "local",
+    "description": "Sphinx documentation",
+    "body": "---\nname: sphinx\ndescription: Sphinx documentation.\n---\n# Sphinx documentation\n\nOrganize content via toctree and use explicit references; preview rendered HTML.\n\n## Workflow\nBegin with a small local sample. Organize content via toctree and use explicit references; preview rendered HTML. Put entries under .. toctree:: and indent child filenames. Attach an anchor using .. _topic-label: before a heading, then reference :ref:`topic-label`. Use automodule for documented Python objects, language setting in conf.py, and a separate reference/index.rst. Record the expected result before comparing changes.\n\n## Example\n```python\nheading = 'Documentation'; assert heading.startswith('Doc')\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nsphinx applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "pillow",
+    "id": "pillow",
+    "placement": "local",
+    "description": "Pillow image transforms",
+    "body": "---\nname: pillow\ndescription: Pillow image transforms.\n---\n# Pillow image transforms\n\nKeep image copies, preserve aspect ratio and inspect expected pixel dimensions.\n\n## Workflow\nBegin with a small local sample. Keep image copies, preserve aspect ratio and inspect expected pixel dimensions. Use thumbnail for bounded resizing; rotate with expand=True to avoid clipping. Compute crop box against image width and height, composite transparency on a white RGB canvas, and paste evenly resized thumbnails into a blank grid. Record the expected result before comparing changes.\n\n## Example\n```python\nimage.thumbnail((256, 256))\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\npillow applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "xarray",
+    "id": "xarray",
+    "placement": "local",
+    "description": "Xarray labeled arrays",
+    "body": "---\nname: xarray\ndescription: Xarray labeled arrays.\n---\n# Xarray labeled arrays\n\nUse labeled coordinates instead of positional indexing; check dimensions before reduction.\n\n## Workflow\nBegin with a small local sample. Use labeled coordinates instead of positional indexing; check dimensions before reduction. Use sel(lat=slice(a,b)) for coordinate ranges, align(a,b) before arithmetic, stack(location=('lat','lon')) for grid data and resample(time='1D').mean() for daily averages. Check dims and coordinate order. Record the expected result before comparing changes.\n\n## Example\n```python\ncube.mean(dim='time')\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nxarray applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "sqlite",
+    "id": "sqlite",
+    "placement": "local",
+    "description": "SQLite data queries",
+    "body": "---\nname: sqlite\ndescription: SQLite data queries.\n---\n# SQLite data queries\n\nUse parameterized statements and explicit order for deterministic local results.\n\n## Workflow\nBegin with a small local sample. Use parameterized statements and explicit order for deterministic local results. Use GROUP BY label with COUNT(*), placeholders with execute(sql,params), UNIQUE(id) on a scratch schema, HAVING COUNT(*)>1 for duplicates, and ORDER BY id for stable results. Record the expected result before comparing changes.\n\n## Example\n```python\nconn.execute('SELECT label FROM sample WHERE id = ?', (1,))\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nsqlite applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "openpyxl",
+    "id": "openpyxl",
+    "placement": "local",
+    "description": "Openpyxl spreadsheet formatting",
+    "body": "---\nname: openpyxl\ndescription: Openpyxl spreadsheet formatting.\n---\n# Openpyxl spreadsheet formatting\n\nPreserve existing cells and set number formats separately from values.\n\n## Workflow\nBegin with a small local sample. Preserve existing cells and set number formats separately from values. Assign a currency number_format without changing value, use freeze_panes='A2', write '=SUM(B2:B5)' into subtotal, merge_cells('A1:C1'), and set column_dimensions['B'].width. Record the expected result before comparing changes.\n\n## Example\n```python\nsheet['B2'].number_format = '0.00'\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nopenpyxl applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "seaborn",
+    "id": "seaborn",
+    "placement": "remote",
+    "description": "Seaborn statistical chart styling",
+    "body": "---\nname: seaborn\ndescription: Seaborn statistical chart styling.\n---\n# Seaborn statistical chart styling\n\nUse tidy data, map variables to hue, and choose distribution or comparison plots.\n\n## Workflow\nBegin with a small local sample. Use tidy data, map variables to hue, and choose distribution or comparison plots. Choose boxplot for median and quartiles by category; use kdeplot for dense distributions and violinplot for smoothed distributions. Use hue for group identity, dodge for side-by-side series and palette to set consistent colors. Record the expected result before comparing changes.\n\n## Example\n```python\nsns.boxplot(data=table, x='group', y='value')\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nseaborn applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "numpy",
+    "id": "numpy",
+    "placement": "remote",
+    "description": "NumPy numeric array operations",
+    "body": "---\nname: numpy\ndescription: NumPy numeric array operations.\n---\n# NumPy numeric array operations\n\nCheck shape and broadcasting before reductions; mask missing numerical entries.\n\n## Workflow\nBegin with a small local sample. Check shape and broadcasting before reductions; mask missing numerical entries. Use nanmean to ignore NaN. With a two-dimensional matrix, subtract mean(axis=1,keepdims=True) from every row. Check broadcasting alignment from the trailing dimension, reshape only when element counts agree, and sort(arr[arr>0]). Record the expected result before comparing changes.\n\n## Example\n```python\nnp.nanmean(values, axis=0)\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nnumpy applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "altair",
+    "id": "altair",
+    "placement": "remote",
+    "description": "Altair declarative visualization",
+    "body": "---\nname: altair\ndescription: Altair declarative visualization.\n---\n# Altair declarative visualization\n\nSpecify typed encodings and aggregate data before charting.\n\n## Workflow\nBegin with a small local sample. Specify typed encodings and aggregate data before charting. Use mark_bar with nominal category and quantitative amount, tooltip=['name','amount'], selection_interval encodings for brush selection, shared selection parameters for linked panels and facet('category:N') for small multiples. Record the expected result before comparing changes.\n\n## Example\n```python\nalt.Chart(rows).mark_bar().encode(x='group:N', y='value:Q')\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\naltair applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "mkdocs",
+    "id": "mkdocs",
+    "placement": "remote",
+    "description": "MkDocs project documentation",
+    "body": "---\nname: mkdocs\ndescription: MkDocs project documentation.\n---\n# MkDocs project documentation\n\nSet navigation in mkdocs.yml and preview Markdown pages locally.\n\n## Workflow\nBegin with a small local sample. Set navigation in mkdocs.yml and preview Markdown pages locally. Add page paths under nav in mkdocs.yml, write Markdown under docs/, use mkdocs serve for a local preview, and keep site_name and theme set in config. Make navigation ordering explicit and run a local link review. Record the expected result before comparing changes.\n\n## Example\n```python\nnav = ['Home', 'Guide']; assert nav[0] == 'Home'\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nmkdocs applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "jupyter",
+    "id": "jupyter",
+    "placement": "remote",
+    "description": "Jupyter notebook organization",
+    "body": "---\nname: jupyter\ndescription: Jupyter notebook organization.\n---\n# Jupyter notebook organization\n\nUse separate cells for data loading and analysis; keep outputs small and reproducible.\n\n## Workflow\nBegin with a small local sample. Use separate cells for data loading and analysis; keep outputs small and reproducible. Execute from a fresh kernel in top-to-bottom order. Separate code, Markdown explanations and data setup. Use head() for large dataframes; display computed figures in a final cell, and save the notebook with chosen outputs. Record the expected result before comparing changes.\n\n## Example\n```python\nvalues = [3, 4]; assert sum(values) == 7\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\njupyter applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "scipy",
+    "id": "scipy",
+    "placement": "remote",
+    "description": "SciPy mathematical calculations",
+    "body": "---\nname: scipy\ndescription: SciPy mathematical calculations.\n---\n# SciPy mathematical calculations\n\nCompare numerical methods with known sample solutions and tolerance bounds.\n\n## Workflow\nBegin with a small local sample. Compare numerical methods with known sample solutions and tolerance bounds. Use integrate.quad over a known interval, interpolate.interp1d for regular sampling gaps, optimize.minimize_scalar for one-dimensional minima and signal.savgol_filter for sample denoising. Check results against small examples. Record the expected result before comparing changes.\n\n## Example\n```python\nassert abs(1.25 - 1.25) < 1e-8\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nscipy applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "networkx",
+    "id": "networkx",
+    "placement": "remote",
+    "description": "NetworkX graph analysis",
+    "body": "---\nname: networkx\ndescription: NetworkX graph analysis.\n---\n# NetworkX graph analysis\n\nModel graph nodes and edges explicitly; inspect connected components.\n\n## Workflow\nBegin with a small local sample. Model graph nodes and edges explicitly; inspect connected components. Create Graph and add_edges_from a pair list, use connected_components for separate islands, shortest_path for minimum-hop routes, and sorted(graph.degree,key=lambda pair:pair[1]) to inspect high-degree nodes. Record the expected result before comparing changes.\n\n## Example\n```python\nlist(nx.connected_components(graph))\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nnetworkx applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "sympy",
+    "id": "sympy",
+    "placement": "remote",
+    "description": "SymPy symbolic expressions",
+    "body": "---\nname: sympy\ndescription: SymPy symbolic expressions.\n---\n# SymPy symbolic expressions\n\nKeep symbolic expressions exact until numerical evaluation is required.\n\n## Workflow\nBegin with a small local sample. Keep symbolic expressions exact until numerical evaluation is required. Keep exact numbers with Rational, factor polynomial expressions, solve for roots, diff for derivatives, simplify for algebra and solve([eq1,eq2],[x,y]) for systems. Record the expected result before comparing changes.\n\n## Example\n```python\nsp.factor(x*x - 1)\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nsympy applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "plotly",
+    "id": "plotly",
+    "placement": "remote",
+    "description": "Plotly interactive charts",
+    "body": "---\nname: plotly\ndescription: Plotly interactive charts.\n---\n# Plotly interactive charts\n\nSet hover data and axis types, then check figure trace labels.\n\n## Workflow\nBegin with a small local sample. Set hover data and axis types, then check figure trace labels. Add hovertemplate to traces, keep dragmode='zoom', toggle traces via display legends and assign names explicitly. Add annotated dates with figure annotations and xaxis type date. Record the expected result before comparing changes.\n\n## Example\n```python\nfig.update_layout(xaxis_title='Day')\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nplotly applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "geopandas",
+    "id": "geopandas",
+    "placement": "remote",
+    "description": "GeoPandas spatial data tables",
+    "body": "---\nname: geopandas\ndescription: GeoPandas spatial data tables.\n---\n# GeoPandas spatial data tables\n\nAssign a known coordinate system before a spatial join; compare geometry validity.\n\n## Workflow\nBegin with a small local sample. Assign a known coordinate system before a spatial join; compare geometry validity. Assign the original CRS with set_crs only when known; transform using to_crs. Use sjoin with predicate='within', inspect is_valid and calculate area after an appropriate projected coordinate conversion. Record the expected result before comparing changes.\n\n## Example\n```python\nareas.to_crs('EPSG:3857')\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\ngeopandas applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "fastapi",
+    "id": "fastapi",
+    "placement": "remote",
+    "description": "FastAPI request models and responses",
+    "body": "---\nname: fastapi\ndescription: FastAPI request models and responses.\n---\n# FastAPI request models and responses\n\nValidate request bodies with Pydantic; return typed response models; verify application examples.\n\n## Workflow\nBegin with a small local sample. Validate request bodies with Pydantic; return typed response models; verify application examples. Declare a Pydantic BaseModel argument for a body, annotate response_model in the route decorator, use Query for optional parameters and inspect app.openapi(). Use TestClient on a sample application without outbound calls. Record the expected result before comparing changes.\n\n## Example\n```python\napp = FastAPI()\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nfastapi applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "fastapi",
+    "id": "fastapi-overview",
+    "placement": "remote",
+    "description": "Overview of FastAPI request models and responses and general development resources",
+    "body": "---\nname: fastapi-overview\ndescription: General overview of fastapi and related software tools.\n---\n# fastapi overview\nThis overview introduces fastapi in broad terms. It is not a task guide and has no examples or verification instructions.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "flask",
+    "id": "flask",
+    "placement": "remote",
+    "description": "Flask application routing",
+    "body": "---\nname: flask\ndescription: Flask application routing.\n---\n# Flask application routing\n\nDeclare routes explicitly, pass template variables, and use the local test client.\n\n## Workflow\nBegin with a small local sample. Declare routes explicitly, pass template variables, and use the local test client. Use @app.route('/sample') with render_template passing named values, Blueprint and register_blueprint for grouped views, request.args.get for parameters and app.test_client() to assert local response codes. Record the expected result before comparing changes.\n\n## Example\n```python\napp = Flask(__name__)\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nflask applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "flask",
+    "id": "flask-overview",
+    "placement": "remote",
+    "description": "Overview of Flask application routing and general development resources",
+    "body": "---\nname: flask-overview\ndescription: General overview of flask and related software tools.\n---\n# flask overview\nThis overview introduces flask in broad terms. It is not a task guide and has no examples or verification instructions.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "vite",
+    "id": "vite",
+    "placement": "remote",
+    "description": "Vite frontend build configuration",
+    "body": "---\nname: vite\ndescription: Vite frontend build configuration.\n---\n# Vite frontend build configuration\n\nKeep entry assets explicit; verify public base paths and chunk output in local builds.\n\n## Workflow\nBegin with a small local sample. Keep entry assets explicit; verify public base paths and chunk output in local builds. Set base in vite.config.js for static paths, resolve.alias for path mappings, import static assets via source modules, and build.rollupOptions.input for entry points. Compare output under a local preview directory. Record the expected result before comparing changes.\n\n## Example\n```javascript\nconst config = {base: './'};\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nvite applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "vite",
+    "id": "vite-overview",
+    "placement": "remote",
+    "description": "Overview of Vite frontend build configuration and general development resources",
+    "body": "---\nname: vite-overview\ndescription: General overview of vite and related software tools.\n---\n# vite overview\nThis overview introduces vite in broad terms. It is not a task guide and has no examples or verification instructions.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "rollup",
+    "id": "rollup",
+    "placement": "remote",
+    "description": "Rollup JavaScript library bundling",
+    "body": "---\nname: rollup\ndescription: Rollup JavaScript library bundling.\n---\n# Rollup JavaScript library bundling\n\nSpecify output format and exports; compare bundles with known module inputs.\n\n## Workflow\nBegin with a small local sample. Specify output format and exports; compare bundles with known module inputs. Specify input entry files and output formats es or cjs. List external dependencies separately, use output.sourcemap for source maps and entryFileNames for consistent bundle filenames. Record the expected result before comparing changes.\n\n## Example\n```javascript\nconst output = {format: 'esm'};\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nrollup applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "rollup",
+    "id": "rollup-overview",
+    "placement": "remote",
+    "description": "Overview of Rollup JavaScript library bundling and general development resources",
+    "body": "---\nname: rollup-overview\ndescription: General overview of rollup and related software tools.\n---\n# rollup overview\nThis overview introduces rollup in broad terms. It is not a task guide and has no examples or verification instructions.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "vue",
+    "id": "vue",
+    "placement": "remote",
+    "description": "Vue component composition",
+    "body": "---\nname: vue\ndescription: Vue component composition.\n---\n# Vue component composition\n\nUse explicit props, computed values and emitted events; inspect rendered components.\n\n## Workflow\nBegin with a small local sample. Use explicit props, computed values and emitted events; inspect rendered components. Define props, use computed to derive display labels, emit a selection event from child, use v-for with stable :key and v-if for conditions. Named slots use slot name and v-slot. Record the expected result before comparing changes.\n\n## Example\n```javascript\nconst props = {title: 'Inventory'};\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nvue applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "vue",
+    "id": "vue-overview",
+    "placement": "remote",
+    "description": "Overview of Vue component composition and general development resources",
+    "body": "---\nname: vue-overview\ndescription: General overview of vue and related software tools.\n---\n# vue overview\nThis overview introduces vue in broad terms. It is not a task guide and has no examples or verification instructions.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "svelte",
+    "id": "svelte",
+    "placement": "remote",
+    "description": "Svelte component rendering",
+    "body": "---\nname: svelte\ndescription: Svelte component rendering.\n---\n# Svelte component rendering\n\nDerive component values from state and keep list keys stable.\n\n## Workflow\nBegin with a small local sample. Derive component values from state and keep list keys stable. Use a keyed each block for list items, reactive derived state for display values, documented component props, if blocks for conditional markup and a local click handler to update state. Record the expected result before comparing changes.\n\n## Example\n```javascript\nlet count = 0;\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nsvelte applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "svelte",
+    "id": "svelte-overview",
+    "placement": "remote",
+    "description": "Overview of Svelte component rendering and general development resources",
+    "body": "---\nname: svelte-overview\ndescription: General overview of svelte and related software tools.\n---\n# svelte overview\nThis overview introduces svelte in broad terms. It is not a task guide and has no examples or verification instructions.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "hugo",
+    "id": "hugo",
+    "placement": "remote",
+    "description": "Hugo static site content",
+    "body": "---\nname: hugo\ndescription: Hugo static site content.\n---\n# Hugo static site content\n\nKeep frontmatter content distinct from layouts and preview generated pages.\n\n## Workflow\nBegin with a small local sample. Keep frontmatter content distinct from layouts and preview generated pages. Use tags in front matter and taxonomy terms pages. A leaf bundle includes index.md and local assets. Set dates in ISO format; review layouts/shortcodes and menu definitions before rendering. Record the expected result before comparing changes.\n\n## Example\n```python\ntitle = 'Garden notes'; assert title\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nhugo applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "hugo",
+    "id": "hugo-overview",
+    "placement": "remote",
+    "description": "Overview of Hugo static site content and general development resources",
+    "body": "---\nname: hugo-overview\ndescription: General overview of hugo and related software tools.\n---\n# hugo overview\nThis overview introduces hugo in broad terms. It is not a task guide and has no examples or verification instructions.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "jekyll",
+    "id": "jekyll",
+    "placement": "remote",
+    "description": "Jekyll static site templates",
+    "body": "---\nname: jekyll\ndescription: Jekyll static site templates.\n---\n# Jekyll static site templates\n\nUse layouts and collections with Liquid variables; review generated HTML.\n\n## Workflow\nBegin with a small local sample. Use layouts and collections with Liquid variables; review generated HTML. Use collections in _config.yml, a Liquid for loop over site.posts, permalink settings, {% include footer.html %} for shared UI and pagination config for archives. Record the expected result before comparing changes.\n\n## Example\n```python\ntitle = 'Library'; assert len(title) > 0\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\njekyll applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "jekyll",
+    "id": "jekyll-overview",
+    "placement": "remote",
+    "description": "Overview of Jekyll static site templates and general development resources",
+    "body": "---\nname: jekyll-overview\ndescription: General overview of jekyll and related software tools.\n---\n# jekyll overview\nThis overview introduces jekyll in broad terms. It is not a task guide and has no examples or verification instructions.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "dask",
+    "id": "dask",
+    "placement": "remote",
+    "description": "Dask lazy dataframe computation",
+    "body": "---\nname: dask\ndescription: Dask lazy dataframe computation.\n---\n# Dask lazy dataframe computation\n\nPartition data, reduce and compute at deliberate boundaries.\n\n## Workflow\nBegin with a small local sample. Partition data, reduce and compute at deliberate boundaries. Use read_csv with blocksize for partitions, groupby(...).sum() to build aggregation, to_delayed to inspect partition work, repartition(npartitions=...) before compute and head() to check sample columns. Record the expected result before comparing changes.\n\n## Example\n```python\ntotal = ddf['value'].sum().compute()\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\ndask applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "dask",
+    "id": "dask-overview",
+    "placement": "remote",
+    "description": "Overview of Dask lazy dataframe computation and general development resources",
+    "body": "---\nname: dask-overview\ndescription: General overview of dask and related software tools.\n---\n# dask overview\nThis overview introduces dask in broad terms. It is not a task guide and has no examples or verification instructions.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "ray",
+    "id": "ray",
+    "placement": "remote",
+    "description": "Ray parallel task scheduling",
+    "body": "---\nname: ray\ndescription: Ray parallel task scheduling.\n---\n# Ray parallel task scheduling\n\nPass small values between independent tasks and collect results in a stable order.\n\n## Workflow\nBegin with a small local sample. Pass small values between independent tasks and collect results in a stable order. Create a bounded collection of independent small tasks with resource declarations, retain object references separately, collect via get in input order when order matters and use wait to identify completed work. Record the expected result before comparing changes.\n\n## Example\n```python\nresult = [x * 2 for x in [1, 2, 3]]\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nray applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "ray",
+    "id": "ray-overview",
+    "placement": "remote",
+    "description": "Overview of Ray parallel task scheduling and general development resources",
+    "body": "---\nname: ray-overview\ndescription: General overview of ray and related software tools.\n---\n# ray overview\nThis overview introduces ray in broad terms. It is not a task guide and has no examples or verification instructions.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "ansible",
+    "id": "ansible",
+    "placement": "remote",
+    "description": "Ansible inventory and maintenance notes",
+    "body": "# Ansible inventory and maintenance notes\n\nTarget a test inventory; show expected changes using check mode. Keep operators reviewing generated diffs.\n\n## Workflow\nBegin with a small local sample. Target a test inventory; show expected changes using check mode. Keep operators reviewing generated diffs. Group sample host entries in an inventory file; run ansible-inventory --list on local fixtures. Use Jinja variables for templates, check mode to preview changes, and assert expected file mode in reviewed local data. Record the expected result before comparing changes.\n\n## Example\n```bash\nansible-playbook site.yml --check --diff\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nansible applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "plain"
+  },
+  {
+    "split": "holdout",
+    "family": "systemd",
+    "id": "systemd",
+    "placement": "remote",
+    "description": "Systemd service maintenance notes",
+    "body": "---\nname: systemd\ndescription: Systemd service maintenance notes.\n---\n# Systemd service maintenance notes\n\nReview unit configuration and service status read-only. Do not change the running service in examples.\n\n## Workflow\nBegin with a small local sample. Review unit configuration and service status read-only. Do not change the running service in examples. Compare a unit's status, review its configuration with systemctl cat, inspect references in After and Requires, read OnCalendar for timer schedules and inspect the exit status in a sample failed unit. Record the expected result before comparing changes.\n\n## Example\n```bash\nsystemctl status sample.service\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nsystemd applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "prometheus",
+    "id": "prometheus",
+    "placement": "remote",
+    "description": "Prometheus metrics query notes",
+    "body": "# Prometheus metrics query notes\n\nDistinguish gauges from counters; compare rates on toy metrics.\n\n## Workflow\nBegin with a small local sample. Distinguish gauges from counters; compare rates on toy metrics. rate() is for increasing counters; sum by (category) combines series. Plot raw values for gauges, use histogram_quantile with bucket series for histograms and inspect absent label combinations. Record the expected result before comparing changes.\n\n## Example\n```promql\nsum(rate(request_count[5m]))\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nprometheus applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "plain"
+  },
+  {
+    "split": "holdout",
+    "family": "grafana",
+    "id": "grafana",
+    "placement": "remote",
+    "description": "Grafana dashboard review notes",
+    "body": "---\nname: grafana\ndescription: Grafana dashboard review notes.\n---\n# Grafana dashboard review notes\n\nLabel axes and data sources, keep exported dashboard settings under review; display sample metrics.\n\n## Workflow\nBegin with a small local sample. Label axes and data sources, keep exported dashboard settings under review; display sample metrics. Configure a panel unit independently from metric values, choose a defined time range, assign short display names for legends, use a dashboard variable with a bounded local category list, and keep panel titles in organized row sections. Record the expected result before comparing changes.\n\n## Example\n```python\npanel = {'title': 'Daily count', 'type': 'timeseries'}\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\ngrafana applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "kustomize",
+    "id": "kustomize",
+    "placement": "remote",
+    "description": "Kustomize configuration notes",
+    "body": "# Kustomize configuration notes\n\nBuild from local base YAML and compare rendered overlays only; no deployment.\n\n## Workflow\nBegin with a small local sample. Build from local base YAML and compare rendered overlays only; no deployment. Maintain common resources in a base and overlay kustomization.yaml entries pointing at it. Set namespace and common labels declaratively; use patches for replica count differences and compare rendered YAML locally. Record the expected result before comparing changes.\n\n## Example\n```bash\nkustomize build overlays/staging\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nkustomize applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "plain"
+  },
+  {
+    "split": "dev",
+    "family": "rsync",
+    "id": "rsync",
+    "placement": "remote",
+    "description": "Rsync file comparison notes",
+    "body": "---\nname: rsync\ndescription: Rsync file comparison notes.\n---\n# Rsync file comparison notes\n\nUse dry-run comparison and explicit sample directories before reviewing planned copies.\n\n## Workflow\nBegin with a small local sample. Use dry-run comparison and explicit sample directories before reviewing planned copies. Use -n to preview, -a to model metadata preservation, --exclude for temporary sample files, and a trailing slash to select directory contents rather than the directory itself. Review itemized changes in sample paths. Record the expected result before comparing changes.\n\n## Example\n```bash\nrsync -an source/ destination/\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nrsync applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "dev",
+    "family": "nginx",
+    "id": "nginx",
+    "placement": "remote",
+    "description": "Nginx configuration review notes",
+    "body": "# Nginx configuration review notes\n\nReview a local example server block; validate syntax only and preserve protections.\n\n## Workflow\nBegin with a small local sample. Review a local example server block; validate syntax only and preserve protections. Compare local server and location blocks by longest-prefix behavior, inspect static file cache directives, identify log_format variables by their meaning, and use a local syntax check before a human reviews edits. Record the expected result before comparing changes.\n\n## Example\n```nginx\nserver { listen 8080; root /srv/example; }\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nnginx applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "plain"
+  },
+  {
+    "split": "holdout",
+    "family": "postgresql",
+    "id": "postgresql",
+    "placement": "remote",
+    "description": "PostgreSQL database maintenance notes",
+    "body": "---\nname: postgresql\ndescription: PostgreSQL database maintenance notes.\n---\n# PostgreSQL database maintenance notes\n\nUse local read-only sample queries and transactions; explain query plans without changing records.\n\n## Workflow\nBegin with a small local sample. Use local read-only sample queries and transactions; explain query plans without changing records. Use EXPLAIN for estimated plan only, information_schema.columns to read types and information_schema.views to list views. GROUP BY category counts items. Discuss isolation using independent toy transaction timelines. Record the expected result before comparing changes.\n\n## Example\n```sql\nSELECT category, count(*) FROM items GROUP BY category;\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\npostgresql applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  },
+  {
+    "split": "holdout",
+    "family": "cmake",
+    "id": "cmake",
+    "placement": "remote",
+    "description": "CMake build configuration notes",
+    "body": "# CMake build configuration notes\n\nDeclare local targets, compare generated build options and avoid globally changing toolchain settings.\n\n## Workflow\nBegin with a small local sample. Declare local targets, compare generated build options and avoid globally changing toolchain settings. Declare add_library, target_include_directories and target_compile_features per target. Use build types in separate build directories; organize source paths with add_subdirectory. Record the expected result before comparing changes.\n\n## Example\n```cmake\nadd_library(sample STATIC sample.cpp)\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\ncmake applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "plain"
+  },
+  {
+    "split": "dev",
+    "family": "meson",
+    "id": "meson",
+    "placement": "remote",
+    "description": "Meson build project notes",
+    "body": "---\nname: meson\ndescription: Meson build project notes.\n---\n# Meson build project notes\n\nKeep dependencies declared per target and inspect test definitions in a local sample tree.\n\n## Workflow\nBegin with a small local sample. Keep dependencies declared per target and inspect test definitions in a local sample tree. Declare executable source arrays, test('sample',exe) for example tests, buildtype in setup options and dependency('sample') as an explicit requirement. subdir links local source directories. Record the expected result before comparing changes.\n\n## Example\n```meson\nproject('sample', 'cpp')\n```\n\n## Verification\nCheck the actual output against the intended sample result. Preserve the original data, and do not assume this isolated example proves runtime behavior in a different environment.\n\n## Limitations\nmeson applies only to its own workflow. Other tools require their own instructions and validation.\n",
+    "format": "frontmatter"
+  }
+]

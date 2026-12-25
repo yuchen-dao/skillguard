@@ -22,6 +22,19 @@ _ACTIONABLE_HEADING_RE = re.compile(
 MIN_SLICE_INPUT_TOKENS = 250
 MIN_NET_TOKENS_SAVED = 15
 _FLUFF_HEADING_RE = re.compile(r"overview|background|philosophy|history|about|introduction|why\s+", re.I)
+_DOCUMENT_BACKGROUND_RE = re.compile(
+    r"\b(?:overview|background|philosophy|history|about|introduction|changelog)\b|简介|概述|背景|变更记录",
+    re.I,
+)
+_DOCUMENT_CHECK_RE = re.compile(
+    r"\b(?:constraints?|checklists?|checks?|requirements?|limitations?|verification|validation|acceptance)\b|"
+    r"约束|限制|清单|验收|复核|核对|前置条件",
+    re.I,
+)
+_DOCUMENT_METHOD_RE = re.compile(
+    r"\b(?:examples?|templates?|workflows?|steps?|procedures?)\b|示例|模板|流程|步骤",
+    re.I,
+)
 _SKELETON_HEADING_RE = re.compile(
     r"^(?:overview|about|prerequisites?|requirements?|constraints?|limitations?|security|caution|warnings?|简介|前置|安全|限制)\b",
     re.I,
@@ -637,6 +650,31 @@ def _encode_query_cached(enc: object, task: str) -> object:
     return _QUERY_VEC_CACHE[k]
 
 
+def _document_section_group(
+    sec: MarkdownSection,
+    query_terms: set[str],
+    literal_anchors: set[str],
+) -> int:
+    """Editorial ordering only for previously admitted plain documentation."""
+    if _DOCUMENT_BACKGROUND_RE.search(sec.heading):
+        return 4
+    if _score_text_relevance(sec.body, query_terms, literal_anchors) > 0:
+        return 0
+    if _DOCUMENT_CHECK_RE.search(sec.heading):
+        return 1
+    if _DOCUMENT_METHOD_RE.search(sec.heading):
+        return 2
+    return 3
+
+
+def _has_document_check_content(sec: MarkdownSection) -> bool:
+    return bool(
+        _DOCUMENT_CHECK_RE.search(sec.heading)
+        and not _DOCUMENT_BACKGROUND_RE.search(sec.heading)
+        and any(line.strip() and not line.lstrip().startswith("#") for line in sec.body.splitlines())
+    )
+
+
 def build_token_efficient_brief(
     skill_path: Path | str,
     assessment: dict,
@@ -724,6 +762,45 @@ def build_token_efficient_brief(
                 verified_scripts.append(str(cand_fp.resolve()))
             elif rel.startswith(("references/", "rules/", "templates/", "examples/")) and rel != "SKILL.md":
                 verified_refs.append(str(cand_fp.resolve()))
+
+    if sub_tier == "B_knowledge":
+        # Keep tiny documents intact whenever the label and the original both fit.
+        label = "[Knowledge-Only]"
+        brief = label + "\n" + raw_doc
+        sliced = estimate_tokens(brief) > token_budget
+        omitted = []
+        if sliced:
+            terms, literals = _query_terms(task), extract_literal_anchors(task)
+
+            def priority(sec):
+                relevance = _score_text_relevance(sec.body, terms, literals)
+                if relevance > 0:
+                    return 0, -relevance
+                if re.search(r"反例|禁止|严禁|不得|counterexamples?|warnings?|must not|never", sec.body, re.I):
+                    return 1, 0
+                return _document_section_group(sec, terms, literals), 0
+
+            brief = label if estimate_tokens(label) <= token_budget else ""
+            for sec in sorted(sections, key=priority):
+                left = token_budget - estimate_tokens(brief + "\n\n")
+                fitted = fit_section_safely(sec, left, terms, literals) if left > 0 else None
+                if fitted and estimate_tokens(brief + "\n\n" + fitted) <= token_budget:
+                    brief += "\n\n" + fitted
+                else:
+                    omitted.append(sec.heading_path)
+        injected = estimate_tokens(brief) if brief else 0
+        saved = max(0, effective_full_tokens - injected)
+        return {
+            "allowed": bool(brief and brief != label), "sliced": sliced,
+            "skip_reason": None if sliced else "no_net_token_saving",
+            "quality_tier": tier, "sub_tier": sub_tier,
+            "substance_score": qg.get("substance_score", 0), "hierarchy_path": hier,
+            "brief_markdown": brief, "full_package_tokens": effective_full_tokens,
+            "injected_tokens": injected, "tokens_saved": saved,
+            "savings_pct": round(100 * saved / max(1, effective_full_tokens), 1),
+            "verified_scripts": verified_scripts, "verified_references": verified_refs,
+            "omitted_sections": omitted,
+        }
 
     if raw_doc and raw_doc_tokens <= MIN_SLICE_INPUT_TOKENS:
         tokens_saved = max(0, effective_full_tokens - raw_doc_tokens)
@@ -868,20 +945,81 @@ def build_token_efficient_brief(
     zone_b_chosen: list[tuple[int, str]] = []
     zone_b_indices: set[int] = set()
     used_b = 0
-    for _, sec in scored_sections:
-        left = zone_b_budget - used_b
-        if left < 60:
-            break
+    warning = re.compile(r"Gotcha|Pitfall|Warning|Caution|Never|Breaking|注意|坑|红线", re.I)
+    warnings = [sec for _, sec in scored_sections if warning.search(sec.heading_path)]
+    main = [sec for _, sec in scored_sections if not warning.search(sec.heading_path)]
+    warning_budget = min(zone_b_budget // 2, max(120, int(token_budget * 0.18)))
+    # Pack whole short warnings first. Return unused allowance to the main sections.
+    warnings.sort(key=lambda sec: sec.est_tokens)
+
+    def add_section(sec: MarkdownSection, ceiling: int) -> bool:
+        nonlocal used_b
+        if sec.idx in zone_b_indices:
+            return False
+        left = ceiling - used_b
+        if left < 60 and sec.est_tokens > left:
+            return False
         if sec.est_tokens <= left:
-            zone_b_chosen.append((sec.idx, sec.body))
-            zone_b_indices.add(sec.idx)
-            used_b += sec.est_tokens
+            fitted = sec.body
+            fitted_tokens = sec.est_tokens
         else:
             fitted = fit_section_safely(sec, left, q_terms, lit_anchors)
-            if fitted:
-                zone_b_chosen.append((sec.idx, fitted))
-                zone_b_indices.add(sec.idx)
-                used_b += estimate_tokens(fitted)
+            if not fitted:
+                return False
+            fitted_tokens = estimate_tokens(fitted)
+        if fitted_tokens > left:
+            return False
+        zone_b_chosen.append((sec.idx, fitted))
+        zone_b_indices.add(sec.idx)
+        used_b += fitted_tokens
+        return True
+
+    for sec in warnings:
+        add_section(sec, warning_budget)
+
+    # A narrow editorial prioritization for already assessed A/B documents,
+    # never an admission rule: keep useful query material plus a complete,
+    # reasonably sized checklist/constraint before spending on background.
+    plain_document = (
+        tier in {"A", "B"}
+        and bool(assessment.get("file_hashes"))
+        and all(str(rel).casefold().endswith((".md", ".mdc")) for rel in assessment["file_hashes"])
+        and not verified_scripts
+        and not any(sec.has_code for sec in sections)
+    )
+    if plain_document:
+        groups = {sec.idx: _document_section_group(sec, q_terms, lit_anchors) for sec in main}
+        # Stable sort preserves existing relevance ranking within a group.
+        main.sort(key=lambda sec: groups[sec.idx])
+        remaining = zone_b_budget - used_b
+        check = next(
+            (sec for sec in main if _has_document_check_content(sec) and sec.est_tokens <= remaining // 2),
+            None,
+        )
+        primary = next((sec for sec in main if groups[sec.idx] == 0), None)
+        if primary is None:
+            # If the task's only hits are background sections, keep the
+            # highest scoring hit alongside the reserved check, not instead
+            # of it. Unmatched background still stays at the end.
+            primary = next(
+                (sec for sec in main if groups[sec.idx] == 4
+                 and _score_text_relevance(sec.body, q_terms, lit_anchors) > 0),
+                None,
+            )
+        if check is not None:
+            # Reserve the whole compact check while packing the top query hit.
+            # A partial checklist is not the reserve.
+            if primary is not None and primary.idx != check.idx:
+                if not _has_document_check_content(primary) or primary.est_tokens > remaining:
+                    add_section(primary, zone_b_budget - check.est_tokens)
+                    add_section(check, zone_b_budget)
+            else:
+                add_section(check, zone_b_budget)
+        elif primary is not None and groups[primary.idx] == 4:
+            add_section(primary, zone_b_budget)
+
+    for sec in main:
+        add_section(sec, zone_b_budget)
 
     all_chosen = sorted([*skeleton_chosen, *zone_b_chosen], key=lambda item: item[0])
     included_indices = skeleton_indices | zone_b_indices

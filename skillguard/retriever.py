@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 import math
-from pathlib import Path
 import re
 
+from .query_planner import build_query_plan, read_skill_text, _tokens, _cjk_bigrams, _CJK_STOP_BIGRAMS
 from .bilingual_dict import (
     DOMAIN_ALIASES,
     ZH_LIGHT_STOPWORDS,
@@ -20,6 +20,7 @@ from .context_trimmer import (
 )
 from .integrity import extract_logical_skill_name
 from .neural_bge import get_bge_encoder
+from .decision_contract import quality_details
 from .quality_grader import grade_intrinsic_quality
 
 _EN_STOPWORDS = frozenset({
@@ -132,10 +133,94 @@ def _tokenize(text: str) -> list[str]:
             words.append(clow)
     for span in re.findall(r"[\u3400-\u9fff]+", low):
         if len(span) >= 2:
-            words.extend(span[i : i + 2] for i in range(len(span) - 1))
+            words.extend(span[i : i + 2] for i in range(len(span) - 1)
+                         if span[i : i + 2] not in _CJK_STOP_BIGRAMS)
         else:
             words.append(span)
     return words
+
+
+def _pkg_logical_leaf(pkg_item: dict) -> str:
+    r_ass = pkg_item.get("assessment") or {}
+    is_managed = bool(pkg_item.get("repo_slug")) or (pkg_item.get("root_id") == "quarantine")
+    explicit = pkg_item.get("logical_name") or r_ass.get("logical_name")
+    if is_managed and explicit:
+        explicit = extract_logical_skill_name(str(explicit), managed_slug=True)
+    return extract_logical_skill_name(
+        pkg_item.get("path", ""),
+        explicit_name=str(explicit) if explicit else None,
+        managed_slug=is_managed,
+    ).casefold()
+
+def _pkg_repo_key(pkg_item: dict) -> str:
+    repo_slug = str(pkg_item.get("repo_slug") or "").strip()
+    if repo_slug:
+        return repo_slug.casefold()
+    p_raw = str(pkg_item.get("path") or "")
+    if "/" in p_raw:
+        parts = p_raw.split("/")
+        return "/".join(parts[:2]) if len(parts) >= 2 else parts[0]
+    if p_raw.count("__") >= 2:
+        parts = p_raw.split("__")
+        return f"{parts[0]}__{parts[1]}"
+    return ""
+
+def route_inputs(pkg):
+    """Exactly the deterministic Stage A document fields; no trust decision."""
+    r = pkg["assessment"]
+    logical_leaf_raw = _pkg_logical_leaf(pkg)
+    path_leaf = logical_leaf_raw.replace("-", " ").replace("_", " ")
+    purpose = r.get("declared_tags", {}).get("purpose", "")
+    pp = r.get("purpose_profile", {})
+    primary = pp.get("resolved_functional") or pp.get("primary_functional") or r.get("category") or ""
+    non_plat = pp.get("non_platform_functional") or ""
+    facets = " ".join(f["category"] for f in pp.get("functional_facets", []))
+    sub_cats = " ".join(t["id"].replace("-", " ") for t in pp.get("sub_categories", []))
+    platforms = " ".join(pp.get("platform_facets", []))
+    caps = " ".join(r.get("evidence_capabilities", r.get("capability_tags", []))).replace("_", " ")
+    ctx = r.get("context_profile", {})
+    headings = " ".join(ctx.get("headings", []))
+    doc_chunks = list(ctx.get("doc_chunks") or [])
+    entity_prefix = "\n".join([logical_leaf_raw, str(r.get("name") or ""),
+                                str(purpose or "")])
+    summary_text = "\n".join([entity_prefix, *(ctx.get("headings") or []),
+                              *(ctx.get("doc_chunks") or [])])
+    if not doc_chunks:
+        doc_chunks = [f"{path_leaf}. {purpose}. {headings}. {primary} {sub_cats} {platforms}".strip()]
+    lead_desc = doc_chunks[0] if doc_chunks else purpose
+    repo_ctx = _pkg_repo_key(pkg).replace("/", " ").replace("__", " ").replace("-", " ")
+    field_pairs = [
+        (f"{path_leaf} {purpose}", 3),
+        (" ".join(doc_chunks[1:]), 1),
+        (f"{lead_desc} {headings} {primary} {non_plat} {facets} {sub_cats} {platforms} {caps}", 2),
+        (f"{repo_ctx} {path_leaf}".strip(), 1),
+    ]
+    return field_pairs, doc_chunks[:6], f"{path_leaf} {purpose} {lead_desc} {headings}".casefold(), entity_prefix, summary_text
+
+
+def prepare_route_features(inputs):
+    field_pairs, chunks, lead, _, summary = inputs
+    tf = Counter()
+    stem_tf = Counter()
+    for text_part, weight in field_pairs:
+        for tok in _tokenize(text_part):
+            tf[tok] += weight
+            st = _light_en_stem(tok)
+            if st:
+                stem_tf[st] += weight
+    return (tf, stem_tf, sum(tf.values()), set(tf), set(stem_tf), lead, chunks, _tokens(summary))
+
+
+def possible_entity_match(plan, tokens):
+    """Necessary token evidence only. Never replaces multi-entity line validation."""
+    if not plan.entities:
+        if not plan.weak_expansions and not plan.has_cjk and not plan.cjk_terms:
+            return True
+        return bool(tokens & set(plan.concepts)) or plan.native_zh_strong(tokens)
+    groups = [plan.equivalents(t) for t in plan.required_entities]
+    groups.extend(set().union(*(plan.equivalents(t) for t in group))
+                  for group in plan.optional_entity_groups)
+    return all(g & tokens for g in groups)
 
 
 def select_candidates(
@@ -148,6 +233,7 @@ def select_candidates(
     enable_neural_bge: bool = True,
     rerank_pool: int = 25,
     primary_anchors: tuple[str, ...] | list[str] | None = None,
+    eligible_tiers: frozenset[str] | None = None,
 ) -> dict:
     """Rank candidates via Two-Stage Funnel (BM25+CC-CEDICT -> Top-M Multi-Chunk BGE MaxSim) + Anti-Shadowing."""
     if not task.strip() or limit < 1:
@@ -177,92 +263,62 @@ def select_candidates(
         rid = str(pkg_item.get("root_id") or "")
         return f"{rid}::{pkg_item['path']}" if rid else str(pkg_item["path"])
 
-    def _pkg_logical_leaf(pkg_item: dict) -> str:
-        r_ass = pkg_item.get("assessment") or {}
-        is_managed = bool(pkg_item.get("repo_slug")) or (pkg_item.get("root_id") == "quarantine")
-        explicit = pkg_item.get("logical_name") or r_ass.get("logical_name")
-        if is_managed and explicit:
-            explicit = extract_logical_skill_name(str(explicit), managed_slug=True)
-        return extract_logical_skill_name(
-            pkg_item.get("path", ""),
-            explicit_name=str(explicit) if explicit else None,
-            managed_slug=is_managed,
-        ).casefold()
-
-    def _pkg_repo_key(pkg_item: dict) -> str:
-        repo_slug = str(pkg_item.get("repo_slug") or "").strip()
-        if repo_slug:
-            return repo_slug.casefold()
-        p_raw = str(pkg_item.get("path") or "")
-        if "/" in p_raw:
-            parts = p_raw.split("/")
-            return "/".join(parts[:2]) if len(parts) >= 2 else parts[0]
-        if p_raw.count("__") >= 2:
-            parts = p_raw.split("__")
-            return f"{parts[0]}__{parts[1]}"
-        return ""
-
-    for pkg in packages:
-        r = pkg["assessment"]
-        logical_leaf_raw = _pkg_logical_leaf(pkg)
-        path_leaf = logical_leaf_raw.replace("-", " ").replace("_", " ")
-        purpose = r.get("declared_tags", {}).get("purpose", "")
-        pp = r.get("purpose_profile", {})
-        primary = pp.get("resolved_functional") or pp.get("primary_functional") or r.get("category") or ""
-        non_plat = pp.get("non_platform_functional") or ""
-        facets = " ".join(f["category"] for f in pp.get("functional_facets", []))
-        sub_cats = " ".join(s["id"].replace("-", " ") for s in pp.get("sub_categories", []))
-        platforms = " ".join(pp.get("platform_facets", []))
-        caps = " ".join(r.get("evidence_capabilities", r.get("capability_tags", []))).replace("_", " ")
-        ctx = r.get("context_profile", {})
-        headings = " ".join(ctx.get("headings", []))
-        doc_chunks = list(ctx.get("doc_chunks") or [])
-        if not doc_chunks:
-            doc_chunks = [f"{path_leaf}. {purpose}. {headings}. {primary} {sub_cats} {platforms}".strip()]
-        chunks_per_pkg.append(doc_chunks[:6])
-
-        # Stage A BM25 indexes logical name + repo context (never raw quarantine hash slugs)
-        lead_desc = doc_chunks[0] if doc_chunks else purpose
-        repo_ctx = _pkg_repo_key(pkg).replace("/", " ").replace("__", " ").replace("-", " ")
-        field_pairs = [
-            (f"{path_leaf} {purpose}", 3),
-            (f"{lead_desc} {headings} {primary} {non_plat} {facets} {sub_cats} {platforms} {caps}", 2),
-            (f"{repo_ctx} {path_leaf}".strip(), 1),
-        ]
-        tf: Counter[str] = Counter()
-        stem_tf: Counter[str] = Counter()
-        lit_set: set[str] = set()
-        for text_part, weight in field_pairs:
-            toks = _tokenize(text_part)
-            lit_set.update(toks)
-            for tok in toks:
-                tf[tok] += weight
-                st = _light_en_stem(tok)
-                if st:
-                    stem_tf[st] += weight
+    raw_query = " ".join([task, *keywords])
+    translation = translate_zh_to_english_query(raw_query) if enable_bilingual_bridge else ("", [])
+    plan = build_query_plan(task, keywords, translate=lambda _: translation)
+    eligible = set()
+    check_full_doc = set()
+    full_no_match = set()
+    index = catalog.get("_local_route_index")
+    if index is not None and index.packages is not packages:
+        index = None  # scoped/subset catalogs require their own original statistics
+    features = index.features if index is not None else [
+        prepare_route_features(route_inputs(pkg)) for pkg in packages
+    ]
+    for i, (pkg, row) in enumerate(zip(packages, features)):
+        tf, stem_tf, dl, lit, stems, lead, chunks, summary = row
         doc_tokens_list.append(tf)
         doc_stem_tokens_list.append(stem_tf)
-        doc_lengths.append(sum(tf.values()))
-        literal_vocab_per_pkg.append(lit_set)
-        literal_stems_per_pkg.append({_light_en_stem(t) for t in lit_set})
-        lead_text_per_pkg.append(f"{path_leaf} {purpose} {lead_desc} {headings}".casefold())
+        doc_lengths.append(dl)
+        literal_vocab_per_pkg.append(lit)
+        literal_stems_per_pkg.append(stems)
+        lead_text_per_pkg.append(lead)
+        chunks_per_pkg.append(chunks)
+        if index is None:
+            summary_match = plan.accepts_assessment(_pkg_logical_leaf(pkg), pkg["assessment"])
+        else:
+            possible = possible_entity_match(plan, summary)
+            # Cached tokens may narrow the work; the current assessment still
+            # decides entity eligibility. No-entity/no-expansion is unconditional.
+            summary_match = possible and (
+                (not plan.entities and not plan.weak_expansions) or
+                plan.accepts_assessment(_pkg_logical_leaf(pkg), pkg["assessment"])
+            )
+        if pkg.get("abs_path") and (not summary_match or len(plan.entities) > 1):
+            full = index.full_tokens[i] if index is not None else None
+            if full is None or possible_entity_match(plan, full):
+                check_full_doc.add(i)
+            else:
+                full_no_match.add(i)
+        if summary_match:
+            eligible.add(i)
 
     n_docs = len(packages)
     avgdl = (sum(doc_lengths) / n_docs) if n_docs else 1.0
-    df: Counter[str] = Counter()
-    stem_df: Counter[str] = Counter()
-    for tf, stf in zip(doc_tokens_list, doc_stem_tokens_list):
-        for tok in tf:
-            df[tok] += 1
-        for stok in stf:
-            stem_df[stok] += 1
+    if index is not None:
+        df, stem_df = index.df, index.stem_df
+    else:
+        df = Counter()
+        stem_df = Counter()
+        for tf, stf in zip(doc_tokens_list, doc_stem_tokens_list):
+            df.update(tf.keys())
+            stem_df.update(stf.keys())
 
     _LIGHT_QUERY_VERBS = frozenset({
         "use", "using", "generate", "produce", "edit", "create", "make", "build", "conduct",
         "perform", "employ", "proceed", "progress", "format", "file", "files",
         "write", "test", "tests", "testing", "add", "fix", "help", "run", "how", "with", "for", "read", "check",
     })
-    raw_query = " ".join([task, *keywords])
     raw_literal_tokens = _tokenize(raw_query)
     non_stop_literal = [t for t in raw_literal_tokens if t not in _EN_STOPWORDS]
     literal_q_tokens = non_stop_literal if non_stop_literal else raw_literal_tokens
@@ -286,7 +342,7 @@ def select_candidates(
                 if "-" in t:
                     bridge_tokens.extend(part for part in t.casefold().split("-") if len(part) >= 2)
 
-        translated, cedict_pairs = translate_zh_to_english_query(raw_query)
+        translated, cedict_pairs = translation
         if cedict_pairs:
             filtered_pairs = [
                 (zh, gl)
@@ -295,9 +351,7 @@ def select_candidates(
                 and zh not in ZH_LIGHT_STOPWORDS
                 and not any(zh in mp and len(zh) < len(mp) for mp in matched_tech_zh)
             ]
-            content_zh_pairs = filtered_pairs if filtered_pairs else [
-                (zh, gl) for zh, gl in cedict_pairs if zh not in _ZH_PARTICLES
-            ]
+            content_zh_pairs = filtered_pairs
             bge_parts: list[str] = list(ascii_q_tokens)
             for _, terms in zh_tech_hits:
                 bge_parts.extend(terms[:2])
@@ -319,48 +373,61 @@ def select_candidates(
 
     q_weights: Counter[str] = Counter()
     for tok in literal_q_tokens:
-        q_weights[tok] += 1.0
+        q_weights[tok] += plan.weight(tok)
     for tok in bridge_tokens:
         if tok not in q_weights:
-            q_weights[tok] += 0.7
-    for tok in alias_tokens:
+            q_weights[tok] += 0.55 if tok in plan.concepts else 0.25
+    for tok in (*alias_tokens, *plan.aliases):
         if tok not in q_weights:
-            q_weights[tok] += 0.65
+            q_weights[tok] += plan.weight(tok)
 
+    # A standalone calendar year can refine a topic match, not establish one.
+    calendar_years = {t for t in q_weights if re.fullmatch(r"(?:19|20)[0-9]{2}", t)}
+    bare_year_query = bool(calendar_years) and set(raw_literal_tokens) <= calendar_years
     k1 = 1.5
     b = 0.75
-    bm25_scores: list[float] = []
-    for tf, stem_tf, dl in zip(doc_tokens_list, doc_stem_tokens_list, doc_lengths):
-        if dl == 0:
-            bm25_scores.append(0.0)
-            continue
+    def _bm25(tf, stem_tf, dl):
+        if not dl:
+            return 0.0
         score = 0.0
+        topic_hit = not calendar_years
         for tok, qw in q_weights.items():
             f = tf.get(tok, 0)
             if f > 0:
+                topic_hit = topic_hit or tok not in calendar_years
                 n_df = df.get(tok, 0)
                 idf = math.log(1.0 + (n_docs - n_df + 0.5) / (n_df + 0.5))
-                denom = f + k1 * (1.0 - b + b * (dl / avgdl))
+                denom = f + k1 * (1.0 - b + b * (dl / (avgdl or 1.0)))
                 score += qw * idf * (f * (k1 + 1.0)) / denom
             else:
                 st = _light_en_stem(tok)
                 sf = stem_tf.get(st, 0)
                 if st != tok and sf > 0:
+                    topic_hit = topic_hit or tok not in calendar_years
                     eff_f = 0.65 * sf
                     n_df = stem_df.get(st, 0)
                     idf = math.log(1.0 + (n_docs - n_df + 0.5) / (n_df + 0.5))
-                    denom = eff_f + k1 * (1.0 - b + b * (dl / avgdl))
+                    denom = eff_f + k1 * (1.0 - b + b * (dl / (avgdl or 1.0)))
                     score += qw * idf * (eff_f * (k1 + 1.0)) / denom
-        bm25_scores.append(score)
+        return score if topic_hit else 0.0
 
-    bm25_pos_indices = [i for i, s in enumerate(bm25_scores) if s > 0]
+    if index is None:
+        bm25_scores = [_bm25(tf, stems, dl) for tf, stems, dl in
+                       zip(doc_tokens_list, doc_stem_tokens_list, doc_lengths)]
+    else:
+        bm25_scores = [0.0] * n_docs
+        hits = index.bm25_hits(q_weights)
+        for i in hits:
+            bm25_scores[i] = _bm25(doc_tokens_list[i], doc_stem_tokens_list[i], doc_lengths[i])
+
+    bm25_pos_indices = [i for i, s in enumerate(bm25_scores) if i in eligible and s > 0]
     bm25_sorted = sorted(bm25_pos_indices, key=lambda i: (-bm25_scores[i], packages[i]["path"]))
     bm25_ranks = {idx: rank for rank, idx in enumerate(bm25_sorted, start=1)}
 
     # Stage B: Two-Stage Cascaded Multi-Chunk Dense MaxSim Reranking on ONLY Top-M funnel candidates!
     dense_scores: dict[int, float] = {}
     bge_candidates_encoded = 0
-    enc = get_bge_encoder() if enable_neural_bge else None
+    enc = get_bge_encoder() if enable_neural_bge and not bare_year_query else None
     is_native_multi = bool(enc and getattr(enc, "is_native_multilingual", False))
     dense_query_text = raw_query if is_native_multi else en_query_for_bge
     q_v = None
@@ -484,14 +551,31 @@ def select_candidates(
                 return True
         return False
 
-    candidate_indices = sorted(set(bm25_ranks) | set(dense_ranks))
+    ranked_indices = set(bm25_ranks) | set(dense_ranks)
+    candidate_indices = sorted(((eligible & ranked_indices) | check_full_doc) - full_no_match)
+    # Validate full documents before the Stage C top-K cutoff. Flattened
+    # summaries cannot establish line distances or rule out a tail match.
+    raw_docs = {}
     for i in candidate_indices:
         pkg = packages[i]
         lit_set = literal_vocab_per_pkg[i]
         lit_stems = literal_stems_per_pkg[i]
-        if enforce_abstention_gate:
+        if i in check_full_doc:
+            raw_md = read_skill_text(pkg)
+            if not plan.accepts_assessment(_pkg_logical_leaf(pkg), pkg["assessment"], raw_md):
+                continue
+            if i not in ranked_indices:
+                if not raw_md or not plan.entities:
+                    continue
+                # Tail hits enter after the summary ranks used by Stage B.
+                words = _tokenize(raw_md)
+                bm25_scores[i] = _bm25(Counter(words), Counter(map(_light_en_stem, words)), len(words))
+                bm25_ranks[i] = len(bm25_ranks) + 1
+            raw_docs[i] = raw_md
+        # A validated entity group already provides exact lexical evidence.
+        if (has_zh_chars or enforce_abstention_gate) and not plan.entities:
             d_cos = dense_scores.get(i, 0.0)
-            if content_zh_pairs or zh_tech_hits:
+            if has_zh_chars or content_zh_pairs or zh_tech_hits:
                 zh_concept_hits = 0
                 max_zh_hit_idf = 0.0
                 has_zh_tech_match = False
@@ -516,6 +600,7 @@ def select_candidates(
                     zh_concept_hits += len(spec_en_and_alias)
                     for mw in spec_en_and_alias:
                         max_zh_hit_idf = max(max_zh_hit_idf, _tok_idf(mw))
+                native_zh_strong = plan.native_zh_strong(lit_set)
                 for zh, glosses in content_zh_pairs:
                     g_toks = {
                         w
@@ -527,13 +612,18 @@ def select_candidates(
                         and any(ch.isalpha() for ch in w)
                     }
                     matched_en = g_toks & lit_set
-                    if matched_en or (zh in lit_set):
+                    zh_bgs = _cjk_bigrams(zh) if len(zh) >= 3 else []
+                    zh_literal_hit = (zh in lit_set) or bool(zh_bgs and set(zh_bgs) <= lit_set)
+                    if matched_en or zh_literal_hit:
                         zh_concept_hits += 1
                         for mw in matched_en:
                             max_zh_hit_idf = max(max_zh_hit_idf, _tok_idf(mw))
-                        if zh in lit_set:
+                        if zh_literal_hit:
                             max_zh_hit_idf = max(max_zh_hit_idf, _tok_idf(zh))
-                if (
+                if has_zh_chars and not (native_zh_strong or spec_en_and_alias or has_zh_tech_match
+                                         or zh_concept_hits >= 2):
+                    continue
+                if not native_zh_strong and (
                     (d_cos < 0.63 and zh_concept_hits == 0)
                     or (
                         len(content_zh_pairs) >= 5
@@ -561,7 +651,7 @@ def select_candidates(
                 leaf_i = _pkg_logical_leaf(pkg)
                 name_i = str(pkg["assessment"].get("name") or leaf_i).casefold()
                 exact_id_toks = {leaf_i, name_i} | set(re.split(r"[-_]+", leaf_i)) | set(re.split(r"[-_]+", name_i))
-                strong_entity_pass = bool(primary_entity_anchors & exact_id_toks) or any(
+                strong_entity_pass = bool((primary_entity_anchors | set(plan.aliases)) & exact_id_toks) or any(
                     _tok_idf(eh) >= 1.2 for eh in entity_hits if len(eh) >= 4
                 ) and not (len(oov_salient_terms) / max(1, len(salient_en_terms)) >= 0.5 and not (oov_salient_terms & lit_set))
 
@@ -603,7 +693,7 @@ def select_candidates(
                 if dense_scores and n_docs <= 15 and len(content_en_tokens) >= 5 and len(spec_en_hits) <= 2 and d_cos < 0.65 and not strong_entity_pass:
                     continue
                 if not dense_scores:
-                    if salient_en_terms and not sal_hits:
+                    if salient_en_terms and not sal_hits and not strong_entity_pass:
                         continue
                     if not strong_entity_pass and not primary_entity_anchors and len(salient_en_terms) >= 2:
                         phrase_ok = bool(" ".join(raw_literal_tokens) in lead_text_per_pkg[i]) or len(sal_hits) >= 2
@@ -660,6 +750,7 @@ def select_candidates(
             "quality_tier": q_tier,
             "substance_score": qg["substance_score"],
             "quality_weight": q_weight,
+            **quality_details(r),
             "bm25_score": round(float(bm25_scores[i]), 5),
             "dense_cosine": round(float(dense_scores[i]), 4) if i in dense_scores else None,
             "matched_terms": sorted(literal_q_set & lit_set),
@@ -688,16 +779,9 @@ def select_candidates(
             pkg_cache_id = _pkg_cache_id(pkg)
             secs = sec_cache.get(pkg_cache_id)
             if secs is None:
-                abs_p = pkg.get("abs_path")
-                raw_md = ""
-                if abs_p:
-                    tp = Path(abs_p)
-                    md_fp = tp if tp.is_file() else (tp / "SKILL.md")
-                    if md_fp.is_file():
-                        try:
-                            raw_md = md_fp.read_text("utf-8-sig", errors="replace")
-                        except OSError:
-                            raw_md = ""
+                raw_md = raw_docs.get(pidx)
+                if raw_md is None:
+                    raw_md = read_skill_text(pkg)
                 if raw_md:
                     secs = parse_markdown_sections(raw_md)
                 else:
@@ -848,6 +932,7 @@ def select_candidates(
 
     shortlist: list[dict] = []
     cluster_rep: dict[str, dict] = {}
+    doc_sha_rep: dict[str, dict] = {}
     repo_shortlist_counts: Counter[str] = Counter()
     max_per_repo = 1 if not primary_entity_anchors else 2
 
@@ -867,15 +952,26 @@ def select_candidates(
     for cand in candidates:
         if cand["review_reasons"] or cand["quality_tier"] == "D":
             continue
+        # An ineligible entry must not consume a duplicate, repo, or shortlist slot.
+        if eligible_tiers is not None and cand["quality_tier"] not in eligible_tiers:
+            continue
+        doc_sha = str(cand.get("document_sha256") or "").strip()
+        if doc_sha and doc_sha in doc_sha_rep:
+            doc_sha_rep[doc_sha]["collapsed_duplicates"].append(cand["path"])
+            continue
         cid = cand["duplicate_cluster_id"]
-        if cid in cluster_rep:
-            cluster_rep[cid]["collapsed_duplicates"].append(cand["path"])
+        norm_name = str(cand.get("logical_name") or cand.get("name") or "").strip().lower()
+        cluster_key = f"{cid}::{norm_name}" if norm_name else cid
+        if cluster_key in cluster_rep:
+            cluster_rep[cluster_key]["collapsed_duplicates"].append(cand["path"])
             continue
         rbucket = _repo_bucket(cand)
         if rbucket and repo_shortlist_counts[rbucket] >= max_per_repo:
             continue
         if len(shortlist) < limit:
-            cluster_rep[cid] = cand
+            cluster_rep[cluster_key] = cand
+            if doc_sha:
+                doc_sha_rep[doc_sha] = cand
             shortlist.append(cand)
             if rbucket:
                 repo_shortlist_counts[rbucket] += 1

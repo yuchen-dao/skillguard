@@ -1,0 +1,21 @@
+{
+  "attribution": "CC-CEDICT contributors; published by MDBG Chinese Dictionary",
+  "content_sha256": "73abb1a85a39eebd0ea05bc1fdd3eac48aeeb4db4fd1a12b74242cb885807bb0",
+  "data_version": "CC-CEDICT 1.0 / 2026-12-24T09:06:28Z",
+  "entry_count": 125640,
+  "file_sha256": "05e57f410734c0e1f149c9af65cea86e25d69e5e9e5699a621bc06a595703aad",
+  "license": "CC-BY-SA-4.0",
+  "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+  "provenance": "user_supplied_not_authenticated",
+  "schema_version": 1,
+  "source_file_sha256": "a4e43e836ea5a04da40323a47e4efa67e2f0003d3302bb11f0905b54d80869fc",
+  "source_url": "https://www.mdbg.net/chinese/dictionary?page=cc-cedict",
+  "upstream_headers": {
+    "charset": "UTF-8",
+    "date": "2026-12-24T09:06:28Z",
+    "entries": "125640",
+    "format": "ts",
+    "subversion": "0",
+    "version": "1"
+  }
+}

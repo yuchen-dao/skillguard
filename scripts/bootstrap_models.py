@@ -1,4 +1,4 @@
-"""Download offline models (CC-CEDICT + BGE-small-en-v1.5 or multilingual-e5-small ONNX/PyTorch) into ~/.skillguard/models/."""
+"""Download optional neural models (BGE or multilingual E5) into ~/.skillguard/models/."""
 
 from __future__ import annotations
 
@@ -18,10 +18,6 @@ MODELS_ROOT = Path.home() / ".skillguard" / "models"
 
 STANDARD_ASSETS = [
     (
-        "cedict_1_0_ts_utf-8_mdbg.txt.gz",
-        "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz",
-    ),
-    (
         "bge-small-en-v1.5/vocab.txt",
         "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/main/vocab.txt",
     ),
@@ -36,10 +32,6 @@ STANDARD_ASSETS = [
 ]
 
 MULTILINGUAL_BASE = [
-    (
-        "cedict_1_0_ts_utf-8_mdbg.txt.gz",
-        "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz",
-    ),
     (
         "multilingual-e5-small/config.json",
         "https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/config.json",
@@ -61,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
         "--profile",
         choices=["standard", "multilingual", "all"],
         default="standard",
-        help="Asset bundle to download: 'standard' (CC-CEDICT + BGE-en), 'multilingual' (E5-small), or 'all'.",
+        help="Asset bundle to download: 'standard' (BGE-en), 'multilingual' (E5-small), or 'all'.",
     )
     parser.add_argument(
         "--onnx",
@@ -103,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
         dest.write_bytes(body)
         print(f"  [OK] verified {dest.name} (sha256={_sha256_bytes(body)[:16]}..., {len(body):,} bytes)")
 
-    print("Done! SkillGuard offline assets are ready.")
+    print("Done! Selected neural assets are ready. CC-CEDICT is separate: manually obtain the dictionary and use skillguard import-cedict.")
     return 0
 
 

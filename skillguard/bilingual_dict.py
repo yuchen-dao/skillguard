@@ -1,12 +1,14 @@
-"""Open-source CC-CEDICT (125k+ entries, CC-BY-SA-4.0) offline Chinese-to-English gloss translator."""
+"""Built-in terms and optional local CC-CEDICT offline Chinese-to-English glosses."""
 
 from __future__ import annotations
 
 import functools
-import gzip
 import os
 from pathlib import Path
 import re
+import warnings
+
+from .cedict_asset import CEDICT_FILENAME, manifest_path, read_installed_dictionary
 
 
 def _is_readable(path: Path) -> bool:
@@ -20,28 +22,42 @@ def _is_readable(path: Path) -> bool:
         return False
 
 
-def resolve_cedict_path() -> Path:
-    candidates = []
+def cedict_install_dir() -> Path:
     env_dir = os.environ.get("SKILLGUARD_MODEL_DIR", "").strip()
     if env_dir:
-        candidates.append(Path(env_dir).expanduser().resolve() / "cedict_1_0_ts_utf-8_mdbg.txt.gz")
+        return Path(env_dir).expanduser().resolve()
     sg_home = os.environ.get("SKILLGUARD_HOME", "").strip()
     if sg_home:
-        candidates.append(Path(sg_home).expanduser().resolve() / "models" / "cedict_1_0_ts_utf-8_mdbg.txt.gz")
-    candidates.append((Path.home() / ".skillguard" / "models" / "cedict_1_0_ts_utf-8_mdbg.txt.gz").resolve())
-    pkg_root = Path(__file__).resolve().parent.parent
-    candidates.append((pkg_root / "vendor_cedict" / "cedict_1_0_ts_utf-8_mdbg.txt.gz").resolve())
-    for c in candidates:
-        if _is_readable(c):
-            return c
+        return Path(sg_home).expanduser().resolve() / "models"
+    return (Path.home() / ".skillguard" / "models").resolve()
+
+
+def resolve_cedict_path() -> Path:
+    env_model = os.environ.get("SKILLGUARD_MODEL_DIR", "").strip()
+    sg_home = os.environ.get("SKILLGUARD_HOME", "").strip()
+    candidates = [cedict_install_dir() / CEDICT_FILENAME]
     if sg_home:
-        return Path(sg_home).expanduser().resolve() / "models" / "cedict_1_0_ts_utf-8_mdbg.txt.gz"
-    return (Path.home() / ".skillguard" / "models" / "cedict_1_0_ts_utf-8_mdbg.txt.gz").resolve()
+        candidates.append(Path(sg_home).expanduser().resolve() / "models" / CEDICT_FILENAME)
+    # Only fall back to the user's global ~/.skillguard/models when neither
+    # SKILLGUARD_MODEL_DIR nor SKILLGUARD_HOME explicitly isolates the runtime.
+    if not env_model and not sg_home:
+        candidates.append((Path.home() / ".skillguard" / "models" / CEDICT_FILENAME).resolve())
+    pkg = Path(__file__).resolve().parent
+    candidates.append(pkg / "vendor_cedict" / CEDICT_FILENAME)
+    candidates.append(pkg / "_assets" / "data" / CEDICT_FILENAME)
+    candidates.append(pkg.parent / "vendor_cedict" / CEDICT_FILENAME)
+    for candidate in dict.fromkeys(candidates):
+        if _is_readable(candidate):
+            return candidate
+    return candidates[0]
 
 
-DEFAULT_CEDICT_PATH = resolve_cedict_path()
+def __getattr__(name):
+    # Preserve the historical public constant without import-time disk probes.
+    if name == "DEFAULT_CEDICT_PATH":
+        return resolve_cedict_path()
+    raise AttributeError(name)
 
-_LINE_RE = re.compile(r"^(\S+)\s+(\S+)\s+\[[^\]]+\]\s+/(.+)/\s*$")
 _STOP_WORDS = {
     "a", "an", "the", "to", "of", "in", "on", "at", "for", "from", "by", "with", "or", "and",
     "as", "is", "are", "be", "sb", "sth", "fig", "lit", "abbr", "cl", "etc", "one", "see",
@@ -53,10 +69,19 @@ ZH_LIGHT_STOPWORDS: frozenset[str] = frozenset({
     "使用", "进行", "生成", "编辑", "编写", "创建", "制作", "实现", "帮助", "需要", "想要",
     "通过", "用于", "支持", "处理", "分析", "带", "的", "与", "和", "及", "一个", "怎么",
     "如何", "格式", "文件", "工具", "方法", "步骤", "流程", "操作", "任务", "功能", "效果",
+    "异常", "问题", "内容", "信息", "工作", "系统", "数据", "文档", "常见", "基本", "简单", "自动", "快速",
     "公式", "根据", "完成", "运行", "利用", "基于", "关于", "相关", "具体", "比较",
 })
 
 ZH_TECH_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("测试", ("test", "testing")),
+    ("自动化", ("automation",)),
+    ("集群", ("cluster",)),
+    ("排查", ("debug", "troubleshoot")),
+    ("部署", ("deploy",)),
+    ("浏览器", ("browser",)),
+    ("表格", ("excel", "xlsx")),
+    ("数据透视表", ("pivot", "excel", "xlsx")),
     ("单细胞", ("single-cell", "scrna", "scanpy")),
     ("测序", ("sequencing", "rna-seq")),
     ("转录组", ("transcriptomics", "rna-seq")),
@@ -78,6 +103,48 @@ ZH_TECH_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("自动化构建", ("ci", "cd", "workflows")),
     ("流水线", ("pipeline", "workflows")),
     ("蛋白质", ("protein", "alphafold")),
+    # Ordinary documentation/data-analysis vocabulary. These are domain terms,
+    # not guesses at a particular library or framework; short generic words
+    # such as 图, 颜色, and 文档 stay out of this fixed expansion table.
+    ("直方图", ("histogram",)),
+    ("柱状图", ("bar-chart",)),
+    ("柱形图", ("bar-chart",)),
+    ("折线图", ("line-chart",)),
+    ("散点图", ("scatter-plot",)),
+    ("箱线图", ("boxplot", "box-plot")),
+    ("箱形图", ("boxplot", "box-plot")),
+    ("小提琴图", ("violin-plot",)),
+    ("热力图", ("heatmap",)),
+    ("等高线图", ("contour-plot",)),
+    ("误差棒", ("error-bars",)),
+    ("分面图", ("faceted-plot",)),
+    ("数据可视化", ("data-visualization",)),
+    ("移动平均", ("moving-average",)),
+    ("滑动窗口", ("rolling-window",)),
+    ("线性回归", ("linear-regression",)),
+    ("缺失值", ("missing-values",)),
+    ("时间序列", ("time-series",)),
+    ("数值积分", ("numerical-integration",)),
+    ("插值计算", ("interpolation",)),
+    ("最小二乘", ("least-squares",)),
+    ("局部极值", ("extrema",)),
+    ("信号平滑", ("signal-smoothing",)),
+    ("数值微分", ("numerical-differentiation",)),
+    ("最短路径", ("shortest-path",)),
+    ("连通分量", ("connected-components",)),
+    ("邻接矩阵", ("adjacency-matrix",)),
+    ("有向图", ("directed-graph",)),
+    ("无向图", ("undirected-graph",)),
+    ("拓扑排序", ("topological-sort",)),
+    ("二分图", ("bipartite-graph",)),
+    ("文档站点", ("documentation-site",)),
+    ("文档网站", ("documentation-site",)),
+    ("文档导航", ("documentation-navigation",)),
+    ("静态网站", ("static-site",)),
+    ("静态站点", ("static-site",)),
+    ("代码单元格", ("code-cell",)),
+    ("交互式笔记本", ("notebook",)),
+    ("计算笔记本", ("computational-notebook",)),
 )
 
 DOMAIN_ALIASES: dict[str, tuple[str, ...]] = {
@@ -122,7 +189,7 @@ def _clean_glosses(raw_gloss: str) -> list[str]:
         if not s or s.startswith(_SKIP_GLOSS_PREFIX):
             continue
         s = _PAREN_RE.sub(" ", s)
-        words = [w for w in re.findall(r"[a-zA-Z][a-zA-Z0-9-]{1,}", s.lower()) if w not in _STOP_WORDS]
+        words = [w for w in re.findall(r"[a-zA-Z][a-zA-Z0-9-]{1,}", s.lower()) if w not in _STOP_WORDS and w not in {'alpha', 'beta', 'trial'}]
         for w in words[:4]:
             if w not in seen:
                 seen.add(w)
@@ -132,48 +199,78 @@ def _clean_glosses(raw_gloss: str) -> list[str]:
     return terms
 
 
-@functools.lru_cache(maxsize=4)
-def _load_cedict_cached(resolved_path: str) -> dict[str, list[str]]:
-    path = Path(resolved_path)
-    if not path.is_file():
-        return {}
+def _mapping_from_rows(rows) -> dict[str, list[str]]:
     mapping: dict[str, list[str]] = {}
-    opener = gzip.open if path.suffix == ".gz" else open
-    with opener(path, "rt", encoding="utf-8") as handle:
-        for line in handle:
-            if not line or line[0] == "#":
-                continue
-            m = _LINE_RE.match(line)
-            if not m:
-                continue
-            trad, simp, gloss = m[1], m[2], m[3]
-            if len(simp) > 8:
-                continue
-            en_terms = _clean_glosses(gloss)
-            if not en_terms:
-                continue
-            for head in (simp, trad):
-                existing = mapping.get(head)
-                if existing is None:
-                    mapping[head] = en_terms
-                elif len(existing) < 6:
-                    for t in en_terms:
-                        if t not in existing and len(existing) < 6:
-                            existing.append(t)
+    for trad, simp, gloss in rows:
+        if len(simp) > 8:
+            continue
+        en_terms = _clean_glosses(gloss)
+        if not en_terms:
+            continue
+        for head in (simp, trad):
+            existing = mapping.get(head)
+            if existing is None:
+                mapping[head] = en_terms
+            elif len(existing) < 6:
+                for term in en_terms:
+                    if term not in existing and len(existing) < 6:
+                        existing.append(term)
     return mapping
+
+
+@functools.lru_cache(maxsize=4)
+def _load_cedict_cached(resolved_path: str, data_signature: tuple, manifest_signature: tuple) -> dict[str, list[str]]:
+    rows, _, _ = read_installed_dictionary(Path(resolved_path))
+    return _mapping_from_rows(rows)
+
+
+def _file_signature(path: Path) -> tuple:
+    try:
+        s = path.stat()
+        return (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+    except FileNotFoundError:
+        return ()
 
 
 def load_cedict(path_str: str | None = None) -> dict[str, list[str]]:
     path = Path(path_str).expanduser().resolve() if path_str else resolve_cedict_path()
-    return _load_cedict_cached(str(path))
+    try:
+        data_signature = _file_signature(path)
+        if not data_signature:
+            return {}
+        return _load_cedict_cached(str(path), data_signature, _file_signature(manifest_path(path)))
+    except (OSError, EOFError, UnicodeDecodeError, ValueError):
+        warnings.warn("CC-CEDICT could not be read; using built-in technical phrases", RuntimeWarning)
+        return {}
+
+
+def cedict_status(path: Path | None = None) -> dict:
+    """Read and validate the selected asset, not merely its existence."""
+    path = path if path is not None else resolve_cedict_path()
+    base = {"path": str(path), "ready": False, "mode": "built_in_phrases", "entry_count": 0,
+            "usable_headword_count": 0, "status": "missing"}
+    try:
+        if not path.exists():
+            return base
+        rows, info, meta = read_installed_dictionary(path)
+        mapping = _mapping_from_rows(rows)
+    except (OSError, EOFError, UnicodeDecodeError, ValueError):
+        return {**base, "status": "invalid"}
+    if not mapping:
+        return {**base, **info, "status": "no_usable_glosses"}
+    details = {k: meta[k] for k in ("data_version", "source_url", "attribution", "license", "license_url",
+                                   "provenance", "source_file_sha256")} if meta else {}
+    return {**base, **info, **details, "ready": True, "mode": "cc_cedict",
+            "usable_headword_count": len(mapping), "status": "ready_imported" if meta else "ready_untracked"}
 
 
 def translate_zh_terms(text: str, max_word_len: int = 6) -> list[tuple[str, list[str]]]:
     """Segment Chinese spans via forward maximum matching over CC-CEDICT and return (zh_word, en_terms)."""
-    lexicon = load_cedict()
-    if not lexicon or not re.search(r"[\u3400-\u9fff]", text):
+    if not re.search(r"[\u3400-\u9fff]", text):
         return []
 
+    lexicon = None
+    phrases = dict(ZH_TECH_PHRASES)
     results: list[tuple[str, list[str]]] = []
     seen_zh: set[str] = set()
     # Common function characters that should not produce noisy single-char glosses
@@ -183,6 +280,15 @@ def translate_zh_terms(text: str, max_word_len: int = 6) -> list[tuple[str, list
         i = 0
         n = len(span)
         while i < n:
+            phrase = max((p for p in phrases if span.startswith(p, i)), key=len, default=None)
+            if phrase:
+                if phrase not in seen_zh:
+                    results.append((phrase, list(phrases[phrase])))
+                    seen_zh.add(phrase)
+                i += len(phrase)
+                continue
+            if lexicon is None:
+                lexicon = load_cedict()
             matched_word = None
             upper = min(max_word_len, n - i)
             # Prefer multi-character dictionary headwords (>= 2 chars) first

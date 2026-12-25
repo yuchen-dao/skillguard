@@ -1,0 +1,61 @@
+name: Build SkillGuard discovery index
+"on":
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency: skillguard-index-latest
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'PyYAML>=6.0'
+      - run: |
+          python scripts/build_sharded_index.py --output-dir dist-index \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/index-latest" \
+            --hub anthropics/skills --hub vercel-labs/agent-skills \
+            --hub expo/skills --hub huggingface/skills \
+            --hub K-Dense-AI/claude-scientific-skills
+      - uses: actions/upload-artifact@v4
+        with:
+          name: index
+          path: dist-index/
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: index
+          path: assets
+      - name: Sign manifest
+        env:
+          SIGN_KEY: ${{ secrets.SKILLGUARD_INDEX_SIGN_KEY }}
+        run: |
+          : "${SIGN_KEY:?Configure SKILLGUARD_INDEX_SIGN_KEY}"
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGN_KEY" > "$key"
+          ssh-keygen -Y sign -f "$key" -n skillguard-index assets/manifest.json
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view index-latest > /dev/null ||
+            gh release create index-latest --title 'SkillGuard discovery index' --notes 'Daily signed index' --latest=false
+          gh release upload index-latest assets/*.json.gz --clobber
+          gh release upload index-latest assets/manifest.json.sig assets/manifest.json --clobber

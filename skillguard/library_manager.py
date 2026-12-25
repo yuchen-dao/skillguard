@@ -8,10 +8,11 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import time
 import uuid
 
-from .bilingual_dict import resolve_cedict_path
+from .bilingual_dict import cedict_status
 from .context_trimmer import (
     MarkdownSection,
     build_token_efficient_brief,
@@ -21,6 +22,7 @@ from .context_trimmer import (
     fit_section_safely,
     parse_markdown_sections,
 )
+from .decision_contract import candidate_quality, documentation_form, inspection_facts, quality_details, resolution_decision, review_state
 from .engine import ProgressiveEvaluationPipeline, assess_skill
 from .integrity import (
     IGNORED_DIR_NAMES,
@@ -33,6 +35,7 @@ from .integrity import (
     atomic_write_json,
     build_package_manifest,
     compute_file_sha256,
+    compute_manifest_sha256,
     copy_manifest_files,
     file_lock,
     get_verified_provenance,
@@ -44,12 +47,30 @@ from .integrity import (
     remove_verified_provenance,
     validate_ancestor_chain,
 )
-from .llm_refiner import is_llm_configured
+from .local_route_index import LocalRouteIndex
+from .local_search_hints import (normalize_local_search_hints, local_document_hint_preference,
+                                 reorder_local_document_ties, wants_local_document_checklist,
+                                 local_document_checklist_preference)
+from .semantic_provider import semantic_status
 from .neural_bge import get_encoder_status
-from .online_discovery import OnlineSkillSearcher, parse_github_target
+from .online_discovery import OnlineSkillSearcher, fetch_admissible, is_online_provenance, parse_github_target
+from .quality_grader import is_document_only_assessment
 from .sandbox_runner import run_tier3_sandbox_probe
 
 _TIER_ORDER = {"A": 3, "B": 2, "C": 1, "D": 0}
+
+
+def _source_admissible(prov, folder, *, quarantine=False, item=None, github_import=False):
+    """Require coverage for online sources and unverified quarantine entries."""
+    item = item or {}
+    evidence = prov or item.get("provenance") or item
+    quarantine = quarantine or item.get("root_id") == "quarantine" or evidence.get("root_id") == "quarantine"
+    if github_import and evidence is not item and not fetch_admissible(item, folder):
+        return False
+    if (github_import or is_online_provenance(evidence) or is_online_provenance(item)
+            or (quarantine and not (prov and prov.get("verified_manifest_sha256")))):
+        return fetch_admissible(evidence, folder)
+    return True
 
 
 def default_home_dir() -> Path:
@@ -58,7 +79,16 @@ def default_home_dir() -> Path:
 
 
 _UNSET = object()
+_ROOT_REF_PREFIX = "sgroot1:"
 _ALLOWED_MIN_TIERS = frozenset({"A", "B", "C"})
+
+
+def _root_section_ref(root: Path, manifest: str | None) -> str | None:
+    """Locator, not authority: hash the mount location and the audited package version."""
+    if not is_valid_sha256_hex(manifest):
+        return None
+    location = os.fsencode(os.path.normcase(str(root.resolve())))
+    return _ROOT_REF_PREFIX + hashlib.sha256(location + b"\x00" + manifest.encode("ascii")).hexdigest()
 
 
 def normalize_min_tier(value: Any) -> str:
@@ -94,16 +124,51 @@ class SkillLibraryManager:
         env_extra = os.environ.get("SKILLGUARD_EXTRA_DIRS", "")
         raw_extra = list(extra_dirs or [])
         if env_extra:
-            sep = ";" if os.name == "nt" else ":"
-            raw_extra.extend(p for p in env_extra.split(sep) if p.strip())
+            raw_extra.extend(p.strip() for p in env_extra.split(os.pathsep) if p.strip())
         self.extra_dirs = [Path(p) for p in raw_extra if Path(p).exists()]
         self.searcher = searcher or OnlineSkillSearcher(self.quarantine_dir)
         self._hot_catalog: dict | None = None
         self._hot_signature: tuple | None = None
+        # Route features only; never a source of assessed packages.
+        self._fresh_route_index: LocalRouteIndex | None = None
 
-    def invalidate_cache(self) -> None:
+    def _drop_hot_catalog(self) -> None:
+        if self._hot_catalog is not None:
+            index = self._hot_catalog.pop("_local_route_index", None)
+            if index is not None:
+                index.close()
         self._hot_catalog = None
         self._hot_signature = None
+
+    def _drop_fresh_route_index(self) -> None:
+        if self._fresh_route_index is not None:
+            self._fresh_route_index.close()
+            self._fresh_route_index = None
+
+    def invalidate_cache(self) -> None:
+        self._drop_hot_catalog()
+        self._drop_fresh_route_index()
+
+    def _prepare_fresh_route_index(self, catalog: dict) -> None:
+        """Attach route hints only after a fresh authoritative catalog scan.
+
+        On platforms without reliable change metadata, every resolution still
+        performs the conservative full scan and content assessment. Reuse is
+        limited to deterministic ranking features when the entire newly assessed
+        package list matches, and the index is rebound to the current list.
+        It is not used to make freshness, trust or integrity decisions.
+        """
+        idx = self._fresh_route_index
+        if idx is not None and idx.packages == catalog["packages"]:
+            idx.packages = catalog["packages"]
+        else:
+            self._drop_fresh_route_index()
+            try:
+                idx = LocalRouteIndex(catalog["packages"], self.state_dir / "local_route.sqlite")
+            except (OSError, ValueError, TypeError):
+                return  # reference retriever remains available
+            self._fresh_route_index = idx
+        catalog["_local_route_index"] = idx
 
     def _managed_lock_path(self, prefix: str, target_path: Path) -> Path:
         return self.state_dir / "locks" / f"{prefix}_{normalized_lock_key(target_path)}.lock"
@@ -199,39 +264,66 @@ class SkillLibraryManager:
         if not sig or len(sig) < 3:
             return True
         ledger_sig, prov_sig = sig[1], sig[2]
-        return any(
+        return any(not r[-1] for r in sig[0]) or any(
             isinstance(part, tuple) and len(part) >= 4 and str(part[3]).startswith("uncacheable:")
             for part in (ledger_sig, prov_sig)
         )
 
     def _compute_roots_signature(self) -> tuple:
-        root_sigs: list[tuple[str, int, int, int]] = []
-        for rdir in (self.library_dir, *self.extra_dirs):
-            if not rdir.exists():
-                root_sigs.append((str(rdir), 0, 0, 0))
-                continue
-            file_count = 0
-            max_mtime = 0
-            total_bytes = 0
-            for dirpath, dirnames, filenames in os.walk(rdir):
-                is_root = Path(dirpath) == rdir
-                dirnames[:] = [
-                    d for d in dirnames
-                    if d not in IGNORED_DIR_NAMES and not (is_root and is_system_temp_dir_name(d))
-                ]
-                for fn in filenames:
-                    if fn in IGNORED_FILE_NAMES or any(fn.lower().endswith(sfx) for sfx in IGNORED_FILE_SUFFIXES):
-                        continue
-                    try:
-                        st = (Path(dirpath) / fn).lstat()
-                    except OSError:
-                        continue
-                    file_count += 1
-                    total_bytes += int(st.st_size)
-                    if st.st_mtime_ns > max_mtime:
-                        max_mtime = int(st.st_mtime_ns)
-            root_sigs.append((str(rdir), file_count, max_mtime, total_bytes))
+        """Conservative recursive metadata snapshot, including paths and directories.
 
+        Never infer freshness from aggregate size or the latest file mtime.
+        Where change metadata is unavailable, a scan cannot be hot-cached.
+        """
+        root_sigs = []
+        for root in (self.library_dir, *self.extra_dirs):
+            h = hashlib.sha256()
+            total = 0
+            try:
+                root_stat = root.lstat()
+            except FileNotFoundError:
+                root_sigs.append((str(root), "missing", 0, True))
+                continue
+            except OSError:
+                root_sigs.append((str(root), "", 0, False))
+                continue
+            # Enable recursive metadata snapshot across OSes (including Windows).
+            # Tamper resistance for same-size/same-mtime edits is enforced downstream
+            # by resolve_for_task re-checking the full manifest SHA-256 of the selected package.
+            ok = True
+            stack = [(str(root), "", root_stat)]
+            while stack:
+                path, relative, st = stack.pop()
+                total += 1
+                h.update(os.fsencode(relative))
+                h.update(b"\x00")
+                is_dir = stat.S_ISDIR(st.st_mode)
+                # Directory mtime/ctime and transient Windows/sandbox bits (e.g. 0x10000000)
+                # can change right after creation/scan; keep DIRECTORY (0x10) and REPARSE_POINT (0x400).
+                stat_key = (
+                    (st.st_mode, st.st_ino, st.st_dev, getattr(st, "st_file_attributes", 0) & 0x410)
+                    if is_dir
+                    else (
+                        st.st_mode, st.st_ino, st.st_dev, st.st_size,
+                        st.st_mtime_ns, st.st_ctime_ns,
+                        getattr(st, "st_file_attributes", 0),
+                    )
+                )
+                h.update(repr(stat_key).encode("ascii"))
+                h.update(b"\x00")
+                if not is_dir or getattr(st, "st_file_attributes", 0) & 0x400:
+                    continue
+                try:
+                    with os.scandir(path) as entries:
+                        entries = sorted(entries, key=lambda entry: entry.name, reverse=True)
+                        for entry in entries:
+                            if not relative and is_system_temp_dir_name(entry.name):
+                                continue
+                            child = entry.name if not relative else relative + "/" + entry.name
+                            stack.append((entry.path, child, entry.stat(follow_symlinks=False)))
+                except OSError:
+                    ok = False
+            root_sigs.append((str(root), h.hexdigest(), total, ok))
         ledger_sig = self._small_state_file_sig(self.ledger_path)
         prov_sig = self._small_state_file_sig(self.state_dir / "provenance_registry.json")
         return tuple(root_sigs), ledger_sig, prov_sig
@@ -253,6 +345,7 @@ class SkillLibraryManager:
             cacheable = not self._is_uncacheable_sig(sig)
             if cacheable and self._hot_catalog is not None and sig == self._hot_signature:
                 return self._hot_catalog
+            self._drop_hot_catalog()
         else:
             sig = None
             cacheable = False
@@ -274,7 +367,14 @@ class SkillLibraryManager:
                 rid = "library" if idx == 0 else f"extra:{idx - 1}"
                 prov_by_rel = prov_registry.get(rid) if isinstance(prov_registry.get(rid), dict) else None
                 cat = pipe.ingest_catalog(rdir, empirical_by_name=ledger, root_id=rid, provenance_by_rel=prov_by_rel)
-                all_packages.extend(cat["packages"])
+                for pkg in cat["packages"]:
+                    # Preserve the audited path and root binding; "." is not a display name.
+                    if idx and pkg.get("logical_name") in (None, "", ".", "./"):
+                        name = (pkg.get("assessment") or {}).get("name")
+                        if not isinstance(name, str) or name.strip() in {"", ".", "./"}:
+                            name = Path(pkg["abs_path"]).name
+                        pkg = {**pkg, "logical_name": name.strip()}
+                    all_packages.append(pkg)
                 all_relations.extend(cat["relations"])
                 all_errors.extend(cat["errors"])
                 tier_counts.update(cat.get("quality_tier_counts") or {})
@@ -292,7 +392,8 @@ class SkillLibraryManager:
             "quality_tier_counts": dict(tier_counts),
             "sub_category_counts": dict(sub_counts),
         }
-        if not enable_semantic_views and cacheable and sig is not None:
+        if not enable_semantic_views and cacheable and sig is not None and sig == self._compute_roots_signature():
+            self._drop_fresh_route_index()
             self._hot_catalog = catalog
             self._hot_signature = sig
         return catalog
@@ -316,7 +417,7 @@ class SkillLibraryManager:
             enable_semantic_views=enable_semantic_views,
             precomputed_manifest=pre_man,
         )
-        return {"source_type": "local", "target": str(target.resolve()), "assessment": rep}
+        return {"source_type": "local", "target": str(target.resolve()), "assessment": rep, **inspection_facts(rep)}
 
     def resolve_for_task(
         self,
@@ -329,8 +430,14 @@ class SkillLibraryManager:
         min_tier: str = "B",
         token_budget: int = 1400,
         limit: int = 3,
+        search_hints: list[str] | tuple[str, ...] | None = None,
     ) -> dict:
         """Primary Agent runtime tool: search local library first, then online GitHub + live vetting + token-saving brief."""
+        if type(use_llm) is not bool or type(enable_online_search) is not bool:
+            raise ValueError("use_llm and enable_online_search must be booleans")
+        hints = normalize_local_search_hints(search_hints)
+        discovery_options = {"search_hints": hints} if hints else {}
+        checklist_intent = (not enable_online_search and not hints and wants_local_document_checklist(task))
         if token_budget <= 0:
             raise ValueError("--budget must be a positive integer")
         min_tier_norm = normalize_min_tier(min_tier)
@@ -378,49 +485,123 @@ class SkillLibraryManager:
                 return False
             return cur_man == exp_man
 
+        local_rejected: dict[str, int] = {}
+
+        def reject(reason):
+            local_rejected[reason] = local_rejected.get(reason, 0) + 1
+
         local_matches: list[dict] = []
+        local_hint_preferences: list[int | None] = []
         for attempt in range(2):
             if not search_cat["packages"]:
+                if search_cat is local_cat:
+                    self._drop_fresh_route_index()
                 break
+            # Stable hot catalogs or freshly assessed complete catalogs can
+            # use route hints. Scoped catalogs retain the original subset statistics.
+            if search_cat is self._hot_catalog and "_local_route_index" not in search_cat:
+                try:
+                    search_cat["_local_route_index"] = LocalRouteIndex(
+                        search_cat["packages"], self.state_dir / "local_route.sqlite")
+                except (OSError, ValueError, TypeError):
+                    pass  # the full reference retriever is still available
+            elif search_cat is local_cat and search_cat is not self._hot_catalog:
+                self._prepare_fresh_route_index(search_cat)
             pipe = ProgressiveEvaluationPipeline(enable_semantic_views=False)
-            res = pipe.query_tasks(search_cat, task, keywords=keywords, limit=limit)
+            try:
+                res = pipe.query_tasks(
+                    search_cat, task, keywords=keywords, limit=limit,
+                    eligible_tiers=frozenset(t for t, rank in _TIER_ORDER.items() if rank >= min_rank),
+                )
+            finally:
+                pipe.close()
             by_key = {(p.get("root_id") or "", p["path"]): p for p in search_cat["packages"]}
-            by_path = {p["path"]: p for p in search_cat["packages"]}
+            # Older catalogs without root labels are only unambiguous across all roots.
+            path_counts = Counter(p["path"] for p in local_cat["packages"])
+            by_path = {p["path"]: p for p in search_cat["packages"] if path_counts[p["path"]] == 1}
             drifted = False
             local_matches = []
+            local_hint_preferences = []
+            shortlisted = {(c.get("root_id") or "", c["path"]) for c in res.get("shortlist", [])}
+            for key, package in by_key.items():
+                if key in shortlisted and not res.get("abstained"):
+                    continue
+                report = package["assessment"]
+                if report.get("review_reasons") or report.get("quality_tier") == "D":
+                    reject("security_review_required")
+                elif _TIER_ORDER.get(report.get("quality_tier"), 0) < min_rank:
+                    reject("below_min_tier")
+                elif res.get("abstained"):
+                    reject("no_entity_match")
             if not res.get("abstained"):
                 for cand in res["shortlist"]:
                     if _TIER_ORDER.get(cand["quality_tier"], 0) >= min_rank:
-                        pkg = by_key.get((cand.get("root_id") or "", cand["path"])) or by_path[cand["path"]]
+                        root_id = cand.get("root_id")
+                        pkg = (by_key.get((root_id, cand["path"])) if root_id
+                               else by_path.get(cand["path"]))
+                        if pkg is None:
+                            reject("catalog_identity_mismatch")
+                            continue
                         # MED-06: verify disk manifest before trusting hot-cached assessment or script paths
                         if not _candidate_integrity_ok(pkg):
+                            reject("manifest_mismatch")
                             drifted = True
                             break
+                        # The catalog projects only part of the registry entry. Reuse the
+                        # manifest checked above to retrieve all evidence, even on hot hits.
+                        pkg_path = Path(pkg["abs_path"])
+                        managed_root, _, prov = self._trusted_provenance_for_path(
+                            pkg_path, current_manifest_sha256=pkg["assessment"]["identity"].get("file_manifest_sha256")
+                        )
+                        if not _source_admissible(prov, pkg_path, quarantine=managed_root == "quarantine", item=pkg):
+                            reject("incomplete_fetch")
+                            continue
+                        section_id = cand["path"]
+                        if section_id == ".":
+                            section_id = _root_section_ref(
+                                Path(pkg["abs_path"]), pkg["assessment"]["identity"].get("file_manifest_sha256"))
+                            if section_id is None:
+                                reject("catalog_identity_mismatch")
+                                continue
                         try:
                             brief = build_token_efficient_brief(
                                 pkg["abs_path"],
                                 pkg["assessment"],
                                 task=task,
                                 token_budget=token_budget,
-                                skill_id=cand["path"],
+                                skill_id=section_id,
                                 root_id=pkg.get("root_id"),
                                 rel_path=cand["path"],
                             )
                         except ValueError:
+                            reject("brief_not_allowed")
                             drifted = True
                             break
                         if brief["allowed"]:
+                            if hints:
+                                local_hint_preferences.append(local_document_hint_preference(pkg, hints))
+                            elif checklist_intent:
+                                local_hint_preferences.append(local_document_checklist_preference(pkg, brief))
                             local_matches.append({
                                 "path": cand["path"],
+                                "skill_id": section_id,
                                 "root_id": pkg.get("root_id"),
                                 "rel_path": cand["path"],
                                 "logical_name": pkg.get("logical_name") or cand.get("logical_name"),
+                                "name": pkg["assessment"].get("name") or pkg.get("logical_name"),
                                 "abs_path": pkg["abs_path"],
                                 "quality_tier": cand["quality_tier"],
+                                **quality_details(pkg["assessment"]),
+                                "quality_status": candidate_quality(pkg["assessment"]),
+                                "documentation_form": documentation_form(pkg["assessment"]),
                                 "substance_score": cand["substance_score"],
                                 "score": cand["score"],
                                 "brief": brief,
                             })
+                        else:
+                            reject("brief_not_allowed")
+                    else:
+                        reject("below_min_tier")
             if drifted and attempt == 0:
                 self.invalidate_cache()
                 local_cat = self._scan_local_roots(enable_semantic_views=False)
@@ -442,18 +623,24 @@ class SkillLibraryManager:
             break
 
         if local_matches:
-            return {
+            if hints or checklist_intent:
+                local_matches = reorder_local_document_ties(local_matches, local_hint_preferences)
+            return resolution_decision({
                 "status": "resolved_local",
+                "local_rejected_reasons": local_rejected,
+                "offline_snapshot_hit": False,
+                "discovery_status": "resolved_local",
                 "task": task,
                 "source": "local_library",
                 "online_searched": False,
+                "semantic": semantic_status(use_llm, "local_hit" if use_llm else "disabled"),
                 "selected": local_matches[0],
                 "alternatives": local_matches[1:],
                 "quarantined_blocked": [],
-            }
+            })
 
         if not enable_online_search:
-            snap_res = self.searcher.search_offline_snapshot(task, keywords=keywords)
+            snap_res = self.searcher.search_offline_snapshot(task, keywords=keywords, **discovery_options)
             snap_cands = list(snap_res.get("candidates") or [])
             msg = (
                 "No local skill met the relevance and quality bar, and online search is disabled. "
@@ -461,31 +648,48 @@ class SkillLibraryManager:
                 if snap_cands
                 else "No local skill met the relevance and quality bar, and online search is disabled."
             )
-            return {
-                "status": "no_local_match",
+            return resolution_decision({
+                "status": "offline_snapshot_hit" if snap_cands else "no_local_match",
+                "local_rejected_reasons": local_rejected,
+                "offline_snapshot_hit": bool(snap_cands),
+                "discovery_status": "offline_snapshot_hit" if snap_cands else "no_match",
                 "task": task,
                 "source": "local_library",
                 "online_searched": False,
                 "offline_snapshot_searched": True,
+                "semantic": semantic_status(use_llm, "offline" if use_llm else "disabled"),
                 "offline_snapshot_candidates": snap_cands,
                 "abstention_reason": snap_res.get("abstention_reason"),
                 "selected": None,
                 "alternatives": [],
                 "quarantined_blocked": [],
                 "message": msg,
-            }
+            })
 
-        online = self.searcher.search_and_vet_online(task, keywords=keywords, use_llm=use_llm, max_candidates=8)
+        online = self.searcher.search_and_vet_online(task, keywords=keywords, use_llm=use_llm, max_candidates=8, **discovery_options)
+        snapshot_hit = online.get("source_origin") == "offline_snapshot" and bool(online.get("candidates"))
+        skipped_incomplete: list[dict] = []
         vetted_online: list[dict] = []
         skipped_low_tier: list[dict] = []
         if not online.get("abstained"):
             for cand in online.get("shortlist", []):
                 tier = cand["quality_tier"]
+                if not fetch_admissible(cand, cand.get("abs_path")):
+                    skipped_incomplete.append({
+                        "path": cand["path"], "source_url": cand.get("source_url"),
+                        "candidate_state": "review_pending", "quality_status": "not_determined",
+                        "quality_tier": tier, "inventory_complete": cand.get("inventory_complete"),
+                        "repo_tree_truncated": cand.get("repo_tree_truncated"),
+                    })
+                    continue
                 if _TIER_ORDER.get(tier, 0) < min_rank:
                     skipped_low_tier.append({
                         "path": cand["path"],
                         "source_url": cand.get("source_url"),
                         "quality_tier": tier,
+                        "candidate_state": "below_minimum_tier",
+                        **quality_details(cand.get("assessment") or {}),
+                        "quality_status": candidate_quality(cand.get("assessment") or {}),
                         "demotion_reasons": (cand.get("assessment") or {}).get("quality_grade", {}).get("demotion_reasons", []),
                     })
                     continue
@@ -505,9 +709,14 @@ class SkillLibraryManager:
                     continue
                 if brief["allowed"]:
                     vetted_online.append({
+                        **({"recall_source": "hint_only"} if cand.get("recall_source") == "hint_only" else {}),
                         "path": cand["path"],
+                        "skill_id": cand["path"],
                         "root_id": "quarantine",
+                        **quality_details(cand.get("assessment") or {}),
+                        "quality_status": candidate_quality(cand.get("assessment") or {}),
                         "rel_path": cand["path"],
+                        "logical_name": (cand.get("assessment") or {}).get("logical_name") or cand.get("logical_name"),
                         "abs_path": cand["abs_path"],
                         "source_url": cand.get("source_url"),
                         "quality_tier": tier,
@@ -521,39 +730,63 @@ class SkillLibraryManager:
                 "path": c["path"],
                 "source_url": c.get("source_url"),
                 "quality_tier": "D",
+                "candidate_state": review_state(c.get("review_reasons") or []),
                 "review_reasons": c.get("review_reasons", []),
             }
             for c in online.get("quarantined_blocked", [])
         ]
 
         if vetted_online:
-            return {
+            return resolution_decision({
                 "status": "resolved_online_vetted",
+                "local_rejected_reasons": local_rejected,
+                "offline_snapshot_hit": snapshot_hit,
+                "discovery_status": "resolved_online_vetted",
                 "task": task,
                 "source": "online_vetted",
+                **{k: online[k] for k in (
+                    "rate_limited", "rate_limit_resource", "rate_limit_resources", "degraded_reason",
+                    "cooldown_until", "budget_exhausted", "candidates", "source_origin",
+                ) if k in online},
                 "online_searched": True,
                 "queries_used": online.get("queries_used", []),
                 "used_llm_refiner": online.get("used_llm_refiner", False),
+                "queries_planned": online.get("queries_planned", []),
+                "github_search_requests": online.get("github_search_requests", 0),
+                "semantic": online.get("semantic", semantic_status(use_llm, "not_available")),
                 "selected": vetted_online[0],
                 "alternatives": vetted_online[1:],
                 "skipped_low_tier_fluff": skipped_low_tier,
+                "skipped_incomplete_fetch": skipped_incomplete,
                 "quarantined_blocked": blocked,
                 "errors": online.get("errors", []),
-            }
+            })
 
-        return {
+        return resolution_decision({
             "status": "abstained_no_vetted_match",
+            "local_rejected_reasons": local_rejected,
+            "offline_snapshot_hit": snapshot_hit,
+            "discovery_status": "offline_snapshot_hit" if snapshot_hit else "no_match",
             "task": task,
             "source": "online_vetted",
+            **{k: online[k] for k in (
+                "rate_limited", "rate_limit_resource", "rate_limit_resources", "degraded_reason",
+                "cooldown_until", "budget_exhausted", "candidates", "source_origin",
+            ) if k in online},
             "online_searched": True,
             "queries_used": online.get("queries_used", []),
+            "queries_planned": online.get("queries_planned", []),
+            "github_search_requests": online.get("github_search_requests", 0),
+            "used_llm_refiner": online.get("used_llm_refiner", False),
+            "semantic": online.get("semantic", semantic_status(use_llm, "not_available")),
             "selected": None,
             "alternatives": [],
             "skipped_low_tier_fluff": skipped_low_tier,
+            "skipped_incomplete_fetch": skipped_incomplete,
             "quarantined_blocked": blocked,
             "errors": online.get("errors", []),
             "message": "Online search found no safe, grounded skill meeting the minimum quality tier.",
-        }
+        })
 
     def import_collection(self, source_path_or_url: str, *, min_tier: str = "B", max_online_skills: int = 10) -> dict:
         """Batch-vet a local folder or GitHub repo and import passing >= min_tier skills into ~/.skillguard/library."""
@@ -564,7 +797,8 @@ class SkillLibraryManager:
         rejected: list[dict] = []
 
         parsed = parse_github_target(source_str)
-        if parsed and not Path(source_str).exists():
+        github_import = bool(parsed and not Path(source_str).exists())
+        if github_import:
             fetched = self.searcher.fetch_github_repo_skills(source_str, max_skills=max_online_skills)
             candidates = [f for f in fetched if "assessment" in f]
         else:
@@ -586,13 +820,19 @@ class SkillLibraryManager:
                 })
                 continue
             src_path = Path(item["abs_path"])
+            root_id, _, src_prov = self._trusted_provenance_for_path(
+                src_path, current_manifest_sha256=(rep.get("identity") or {}).get("file_manifest_sha256")
+            )
+            if not _source_admissible(src_prov, src_path, quarantine=root_id == "quarantine",
+                                      item=item, github_import=github_import):
+                rejected.append({"path": item["path"], "quality_tier": tier, "reasons": ["incomplete_fetch"]})
+                continue
             dest_name = src_path.stem if src_path.is_file() else src_path.name
             dest_dir = self.library_dir / dest_name
             stage_root = self.state_dir / "staging"
             stage_root.mkdir(parents=True, exist_ok=True)
             stage_dir = stage_root / f"imp_{uuid.uuid4().hex[:12]}"
             staged_man_sha: str | None = None
-            src_prov: dict | None = None
             final_rep = rep
             try:
                 stage_dir.mkdir(parents=True, exist_ok=False)
@@ -611,8 +851,8 @@ class SkillLibraryManager:
                         if st_src.st_size > MAX_PACKAGE_FILE_BYTES:
                             raise ValueError("Standalone markdown exceeds 4MB limit")
                         raw_md = src_path.read_bytes()
-                    except (OSError, ValueError) as exc:
-                        rejected.append({"path": item["path"], "quality_tier": tier, "reasons": [str(exc)]})
+                    except (OSError, ValueError):
+                        rejected.append({"path": item["path"], "quality_tier": tier, "reasons": ["standalone_read_failed"]})
                         continue
                     if hashlib.sha256(raw_md).hexdigest() != exp_doc_sha:
                         rejected.append({
@@ -665,17 +905,6 @@ class SkillLibraryManager:
                         expected_manifest_sha256=exp_man,
                     )
                     staged_man_sha = staged.get("manifest_sha256")
-                    try:
-                        if src_path.resolve().is_relative_to(self.quarantine_dir.resolve()) and is_valid_sha256_hex(staged_man_sha):
-                            q_rel = src_path.resolve().relative_to(self.quarantine_dir.resolve()).as_posix()
-                            src_prov = get_verified_provenance(
-                                self.state_dir,
-                                "quarantine",
-                                q_rel,
-                                current_manifest_sha256=staged_man_sha,
-                            )
-                    except OSError:
-                        src_prov = None
                 migrated_prov = None
                 if src_prov and is_valid_sha256_hex(staged_man_sha):
                     migrated_prov = dict(src_prov)
@@ -810,13 +1039,30 @@ class SkillLibraryManager:
         canonical_key = f"{eff_root_id}/{rel_id}"
         dest_lib = self.library_dir / rel_id
         if v == "PASS" and eff_root_id == "quarantine" and not dest_lib.exists():
+            if not _source_admissible(prov, target_dir, quarantine=True):
+                return {"skill": sid, "promoted": False, "promoted_to_library": None, "quality_tier": rep["quality_tier"],
+                        "task_outcome_evidence": "not_recorded", "execution_evidence": "not_observed",
+                        "candidate_state": "review_pending",
+                        "reason": "Incomplete fetch coverage", "review_reasons": ["incomplete_fetch"]}
             if rep["review_reasons"] or not is_valid_sha256_hex(exp_man):
                 return {
                     "skill": sid,
                     "promoted": False,
                     "quality_tier": rep["quality_tier"],
+                    "task_outcome_evidence": "not_recorded", "execution_evidence": "not_observed",
+                    "candidate_state": "withheld_by_policy",
                     "reason": "Blocked from library promotion due to red-light security/integrity findings.",
                     "review_reasons": rep["review_reasons"] or ["incomplete_package_manifest"],
+                }
+            if is_document_only_assessment(rep):
+                return {
+                    "skill": sid,
+                    "promoted": False,
+                    "promoted_to_library": None,
+                    "quality_tier": rep["quality_tier"],
+                    "task_outcome_evidence": "not_recorded", "execution_evidence": "not_observed",
+                    "candidate_state": "review_pending",
+                    "reason": "Reported task success is not executable verification for a document-only package.",
                 }
             file_hashes = dict(rep.get("file_hashes") or {})
             stage_root = self.state_dir / "staging"
@@ -875,6 +1121,8 @@ class SkillLibraryManager:
             "task_gain_delta": delta,
             "new_quality_tier": rep["quality_tier"],
             "new_sub_tier": rep["quality_grade"]["sub_tier"],
+            "task_outcome_evidence": "reported_pass" if v == "PASS" else "reported_fail",
+            "execution_evidence": "not_observed",
             "evaluation_basis": rep["quality_grade"]["evaluation_basis"],
             "promoted_to_library": promoted_to,
         }
@@ -963,7 +1211,11 @@ class SkillLibraryManager:
             }
         sid = (skill_id or "").strip()
         check_id = (rel_path if rel_path is not None else sid).strip()
-        if (
+        bound_root_ref = sid.startswith(_ROOT_REF_PREFIX)
+        if bound_root_ref and (not is_valid_sha256_hex(sid[len(_ROOT_REF_PREFIX):])
+                               or rel_path not in (None, ".")):
+            return {"status": "invalid_id", "skill_id": skill_id, "diagnostic_code": "invalid_root_reference"}
+        if not bound_root_ref and (
             not check_id
             or check_id in {".", "./"}
             or "\x00" in check_id
@@ -985,7 +1237,30 @@ class SkillLibraryManager:
         resolved_target: Path | None = None
         resolved_root_id: str | None = None
 
-        if root_id is not None and rel_path is not None:
+        bound_pkg = None
+        if bound_root_ref:
+            # A token never participates in path joins. Resolve only a scanned root package.
+            # The optional pair narrows the lookup and never falls back to another mount.
+            roots = dict(root_map)
+            matches = []
+            for pkg in self._scan_local_roots(enable_semantic_views=False)["packages"]:
+                rid = pkg.get("root_id")
+                if pkg.get("path") != "." or rid not in roots or (root_id is not None and rid != root_id):
+                    continue
+                mount = roots[rid]
+                try:
+                    validate_ancestor_chain(mount)
+                    digest = (pkg["assessment"].get("identity") or {}).get("file_manifest_sha256")
+                    if mount.resolve() == Path(pkg["abs_path"]) and _root_section_ref(mount, digest) == sid:
+                        matches.append((rid, mount, pkg))
+                except (OSError, ValueError):
+                    continue
+            if len(matches) > 1:
+                return {"status": "ambiguous", "skill_id": skill_id, "candidates": [m[0] for m in matches]}
+            if not matches:
+                return {"status": "not_found_skill", "skill_id": skill_id, "diagnostic_code": "reference_unavailable"}
+            resolved_root_id, resolved_target, bound_pkg = matches[0]
+        elif root_id is not None and rel_path is not None:
             matched_root = next((r for rid, r in root_map if rid == root_id), None)
             if matched_root is None or not matched_root.exists():
                 return {
@@ -1068,7 +1343,22 @@ class SkillLibraryManager:
             }
 
         pre_man = build_package_manifest(resolved_real, strict=False, include_bytes_snapshot=True) if resolved_real.is_dir() else None
-        _, _, binding, prov = self.resolve_verified_provenance_binding(resolved_real, precomputed_manifest=pre_man)
+        if bound_pkg is not None:
+            # Compare the exact indexed surface to a fresh complete snapshot, including files added
+            # since selection. Keep the entire snapshot for the original (stricter) read audit.
+            identity = bound_pkg["assessment"].get("identity") or {}
+            delegated = (identity.get("delegated_subpackages")
+                         or bound_pkg["assessment"].get("delegated_subpackages") or ())
+            if not pre_man or not is_valid_sha256_hex(pre_man.get("manifest_sha256")):
+                return {"status": "blocked", "skill_id": skill_id, "diagnostic_code": "integrity_unconfirmed"}
+            indexed_hashes = {name: digest for name, digest in pre_man["file_hashes"].items()
+                              if not any(name == d or name.startswith(d + "/") for d in delegated)}
+            if _root_section_ref(resolved_real, compute_manifest_sha256(indexed_hashes)) != sid:
+                return {"status": "not_found_skill", "skill_id": skill_id, "diagnostic_code": "reference_unavailable"}
+        managed_rid, _, binding, prov = self.resolve_verified_provenance_binding(resolved_real, precomputed_manifest=pre_man)
+        quarantine = managed_rid == "quarantine" or resolved_root_id == "quarantine"
+        if not _source_admissible(prov, resolved_real, quarantine=quarantine):
+            return {"status": "blocked", "skill_id": skill_id, "diagnostic_code": "fetch_coverage_unconfirmed"}
         rep = assess_skill(
             resolved_real,
             source_url=(binding.source_url if binding else (prov or {}).get("source_url")),
@@ -1093,6 +1383,9 @@ class SkillLibraryManager:
                 "reason": "SKILL.md not found for the resolved skill.",
             }
 
+        if bound_pkg is not None:
+            # A delegated child is a separate skill, not an expandable section of this one.
+            rep = {**rep, "file_hashes": indexed_hashes}
         try:
             sections, _ = collect_skill_sections(resolved_real, rep)
         except ValueError as exc:
@@ -1100,7 +1393,8 @@ class SkillLibraryManager:
                 "status": "blocked",
                 "skill_id": skill_id,
                 "grade": "D",
-                "reason": str(exc),
+                "reason": "Section read failed",
+                "diagnostic_code": "section_integrity_unconfirmed",
             }
         req_raw = (section or "").strip()
         req = req_raw.casefold()
@@ -1398,7 +1692,7 @@ class SkillLibraryManager:
 
     def get_status(self) -> dict:
         cat = self._scan_local_roots(enable_semantic_views=False)
-        cedict_path = resolve_cedict_path()
+        dictionary = cedict_status()
         enc_status = get_encoder_status()
         return {
             "home_dir": str(self.home_dir.resolve()),
@@ -1410,7 +1704,8 @@ class SkillLibraryManager:
             "empirical_records": len(self._load_ledger()),
             "models": {
                 **enc_status,
-                "cedict_bilingual_ready": cedict_path.is_file(),
+                "cedict_bilingual_ready": dictionary["ready"],
+                "cedict_status": dictionary["status"],
             },
             "online_integrations": {
                 "github_token_configured": bool(
@@ -1418,6 +1713,8 @@ class SkillLibraryManager:
                     or os.environ.get("GITHUB_TOKEN")
                     or os.environ.get("GH_TOKEN")
                 ),
-                "optional_llm_refiner_configured": is_llm_configured(),
+                "optional_llm_refiner_configured": bool(
+                    getattr(getattr(self.searcher, "semantic_planner", None), "configured", False)),
+                "semantic_provider_mode": "in_process_query_planning_only",
             },
         }

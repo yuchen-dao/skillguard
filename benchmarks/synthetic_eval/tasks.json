@@ -1,0 +1,2402 @@
+[
+  {
+    "case_id": "local-01-1",
+    "split": "holdout",
+    "family": "pandas",
+    "track": "local",
+    "query": "Keep the last duplicate record by Pandas id",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-01-2",
+    "split": "holdout",
+    "family": "pandas",
+    "track": "local",
+    "query": "Pandas daily totals from a DatetimeIndex",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-01-3",
+    "split": "holdout",
+    "family": "pandas",
+    "track": "local",
+    "query": "Filter Pandas missing values only in the price column",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-01-4",
+    "split": "holdout",
+    "family": "pandas",
+    "track": "local",
+    "query": "Calculate grouped median in Pandas",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-01-5",
+    "split": "holdout",
+    "family": "pandas",
+    "track": "local",
+    "query": "Pivot Pandas long table to wide quarterly columns",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-02-1",
+    "split": "holdout",
+    "family": "polars",
+    "track": "local",
+    "query": "Polars sum amount by category",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-02-2",
+    "split": "holdout",
+    "family": "polars",
+    "track": "local",
+    "query": "Polars lazy scan parquet and select columns",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-02-3",
+    "split": "holdout",
+    "family": "polars",
+    "track": "local",
+    "query": "Polars parse strings to dates",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-02-4",
+    "split": "holdout",
+    "family": "polars",
+    "track": "local",
+    "query": "Polars filter null rows",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-02-5",
+    "split": "holdout",
+    "family": "polars",
+    "track": "local",
+    "query": "Polars join table on an integer key",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-03-1",
+    "split": "holdout",
+    "family": "matplotlib",
+    "track": "local",
+    "query": "Matplotlib add units to y axis",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-03-2",
+    "split": "holdout",
+    "family": "matplotlib",
+    "track": "local",
+    "query": "Matplotlib two panel plots sharing x",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-03-3",
+    "split": "holdout",
+    "family": "matplotlib",
+    "track": "local",
+    "query": "Matplotlib choose dates on x axis",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-03-4",
+    "split": "holdout",
+    "family": "matplotlib",
+    "track": "local",
+    "query": "Matplotlib save a figure with tight bounds",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-03-5",
+    "split": "holdout",
+    "family": "matplotlib",
+    "track": "local",
+    "query": "Matplotlib legend outside plot",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-04-1",
+    "split": "dev",
+    "family": "duckdb",
+    "track": "local",
+    "query": "DuckDB group sales by category",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-04-2",
+    "split": "dev",
+    "family": "duckdb",
+    "track": "local",
+    "query": "DuckDB select nested Parquet columns",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-04-3",
+    "split": "dev",
+    "family": "duckdb",
+    "track": "local",
+    "query": "DuckDB calculate rolling average",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-04-4",
+    "split": "dev",
+    "family": "duckdb",
+    "track": "local",
+    "query": "DuckDB read local CSV with dates",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-04-5",
+    "split": "dev",
+    "family": "duckdb",
+    "track": "local",
+    "query": "DuckDB use window row numbers",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-05-1",
+    "split": "dev",
+    "family": "pytest",
+    "track": "local",
+    "query": "Pytest parameterize rounding cases",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-05-2",
+    "split": "dev",
+    "family": "pytest",
+    "track": "local",
+    "query": "Pytest temporary directory fixture",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-05-3",
+    "split": "dev",
+    "family": "pytest",
+    "track": "local",
+    "query": "Pytest assert exception on a bad input",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-05-4",
+    "split": "dev",
+    "family": "pytest",
+    "track": "local",
+    "query": "Pytest select a single named test",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-05-5",
+    "split": "dev",
+    "family": "pytest",
+    "track": "local",
+    "query": "Pytest compare float values approximately",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-06-1",
+    "split": "dev",
+    "family": "sphinx",
+    "track": "local",
+    "query": "Sphinx add child page to toctree",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-06-2",
+    "split": "dev",
+    "family": "sphinx",
+    "track": "local",
+    "query": "Sphinx link to a labeled heading",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-06-3",
+    "split": "dev",
+    "family": "sphinx",
+    "track": "local",
+    "query": "Sphinx show Python docstrings",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-06-4",
+    "split": "dev",
+    "family": "sphinx",
+    "track": "local",
+    "query": "Sphinx configure language for docs",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-06-5",
+    "split": "dev",
+    "family": "sphinx",
+    "track": "local",
+    "query": "Sphinx organize reference index",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-07-1",
+    "split": "dev",
+    "family": "pillow",
+    "track": "local",
+    "query": "Pillow resize image preserving aspect ratio",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-07-2",
+    "split": "dev",
+    "family": "pillow",
+    "track": "local",
+    "query": "Pillow rotate drawing without clipping",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-07-3",
+    "split": "dev",
+    "family": "pillow",
+    "track": "local",
+    "query": "Pillow crop a center square",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-07-4",
+    "split": "dev",
+    "family": "pillow",
+    "track": "local",
+    "query": "Pillow convert RGBA to RGB over white",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-07-5",
+    "split": "dev",
+    "family": "pillow",
+    "track": "local",
+    "query": "Pillow compose a photo contact sheet",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-08-1",
+    "split": "dev",
+    "family": "xarray",
+    "track": "local",
+    "query": "Xarray average time dimension",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-08-2",
+    "split": "dev",
+    "family": "xarray",
+    "track": "local",
+    "query": "Xarray select latitude range",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-08-3",
+    "split": "dev",
+    "family": "xarray",
+    "track": "local",
+    "query": "Xarray align datasets by coordinates",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-08-4",
+    "split": "dev",
+    "family": "xarray",
+    "track": "local",
+    "query": "Xarray stack spatial dimensions",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-08-5",
+    "split": "dev",
+    "family": "xarray",
+    "track": "local",
+    "query": "Xarray resample daily time series",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-09-1",
+    "split": "dev",
+    "family": "sqlite",
+    "track": "local",
+    "query": "SQLite group count by label",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-09-2",
+    "split": "dev",
+    "family": "sqlite",
+    "track": "local",
+    "query": "SQLite select with positional parameters",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-09-3",
+    "split": "dev",
+    "family": "sqlite",
+    "track": "local",
+    "query": "SQLite use unique constraint for local records",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-09-4",
+    "split": "dev",
+    "family": "sqlite",
+    "track": "local",
+    "query": "SQLite find sample duplicate values",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-09-5",
+    "split": "dev",
+    "family": "sqlite",
+    "track": "local",
+    "query": "SQLite order results deterministically",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-10-1",
+    "split": "holdout",
+    "family": "openpyxl",
+    "track": "local",
+    "query": "Openpyxl set currency cell formatting",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-10-2",
+    "split": "holdout",
+    "family": "openpyxl",
+    "track": "local",
+    "query": "Openpyxl freeze top row in workbook",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-10-3",
+    "split": "holdout",
+    "family": "openpyxl",
+    "track": "local",
+    "query": "Openpyxl write subtotal formula",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-10-4",
+    "split": "holdout",
+    "family": "openpyxl",
+    "track": "local",
+    "query": "Openpyxl merge title cells",
+    "fault": "none"
+  },
+  {
+    "case_id": "local-10-5",
+    "split": "holdout",
+    "family": "openpyxl",
+    "track": "local",
+    "query": "Openpyxl adjust column widths",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-01-1",
+    "split": "dev",
+    "family": "seaborn",
+    "track": "zh_colloquial",
+    "query": "Seaborn 调色后按组画箱形图",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-01-2",
+    "split": "dev",
+    "family": "seaborn",
+    "track": "zh_colloquial",
+    "query": "这两组数字的波动差很多，想画箱线图对照",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-01-3",
+    "split": "dev",
+    "family": "seaborn",
+    "track": "zh_colloquial",
+    "query": "散点密集的地方看不清，改成密度颜色",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-01-4",
+    "split": "dev",
+    "family": "seaborn",
+    "track": "zh_colloquial",
+    "query": "不同分组的数据用不同颜色并排画",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-01-5",
+    "split": "dev",
+    "family": "seaborn",
+    "track": "zh_colloquial",
+    "query": "想把一堆分布画成小提琴形状",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-02-1",
+    "split": "holdout",
+    "family": "numpy",
+    "track": "zh_colloquial",
+    "query": "NumPy 忽略缺失数的列平均",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-02-2",
+    "split": "holdout",
+    "family": "numpy",
+    "track": "zh_colloquial",
+    "query": "一堆二维数字每行减去它自己的平均值",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-02-3",
+    "split": "holdout",
+    "family": "numpy",
+    "track": "zh_colloquial",
+    "query": "两个大小不一样的数组怎么广播相加",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-02-4",
+    "split": "holdout",
+    "family": "numpy",
+    "track": "zh_colloquial",
+    "query": "把一串数字改成三行四列",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-02-5",
+    "split": "holdout",
+    "family": "numpy",
+    "track": "zh_colloquial",
+    "query": "数组中大于零的值拿出来排好",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-03-1",
+    "split": "dev",
+    "family": "altair",
+    "track": "zh_colloquial",
+    "query": "用 Altair 声明式柱状图",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-03-2",
+    "split": "dev",
+    "family": "altair",
+    "track": "zh_colloquial",
+    "query": "给图点上悬浮提示显示名称和数值",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-03-3",
+    "split": "dev",
+    "family": "altair",
+    "track": "zh_colloquial",
+    "query": "希望拖动选择一段图表时间范围",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-03-4",
+    "split": "dev",
+    "family": "altair",
+    "track": "zh_colloquial",
+    "query": "两个图同步高亮同一个栏目",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-03-5",
+    "split": "dev",
+    "family": "altair",
+    "track": "zh_colloquial",
+    "query": "根据类别把图表分成多个小面板",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-04-1",
+    "split": "dev",
+    "family": "mkdocs",
+    "track": "zh_colloquial",
+    "query": "MkDocs 文档导航配置",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-04-2",
+    "split": "dev",
+    "family": "mkdocs",
+    "track": "zh_colloquial",
+    "query": "想将几个 Markdown 页面组成一个说明网站",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-04-3",
+    "split": "dev",
+    "family": "mkdocs",
+    "track": "zh_colloquial",
+    "query": "预览说明页面并检查链接",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-04-4",
+    "split": "dev",
+    "family": "mkdocs",
+    "track": "zh_colloquial",
+    "query": "让左边目录按章节顺序排列",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-04-5",
+    "split": "dev",
+    "family": "mkdocs",
+    "track": "zh_colloquial",
+    "query": "替说明站点设置简洁名字与配色",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-05-1",
+    "split": "dev",
+    "family": "jupyter",
+    "track": "zh_colloquial",
+    "query": "Jupyter 把实验代码拆分成可重复运行的单元格",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-05-2",
+    "split": "dev",
+    "family": "jupyter",
+    "track": "zh_colloquial",
+    "query": "数据本子重启后结果变了，排查执行顺序",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-05-3",
+    "split": "dev",
+    "family": "jupyter",
+    "track": "zh_colloquial",
+    "query": "把很大的表只显示前几行",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-05-4",
+    "split": "dev",
+    "family": "jupyter",
+    "track": "zh_colloquial",
+    "query": "希望将笔记和代码分开写",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-05-5",
+    "split": "dev",
+    "family": "jupyter",
+    "track": "zh_colloquial",
+    "query": "把图表输出保留在实验笔记中",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-06-1",
+    "split": "dev",
+    "family": "scipy",
+    "track": "zh_colloquial",
+    "query": "SciPy 数值积分验证",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-06-2",
+    "split": "dev",
+    "family": "scipy",
+    "track": "zh_colloquial",
+    "query": "求出一串测量数据中间缺失的估计值",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-06-3",
+    "split": "dev",
+    "family": "scipy",
+    "track": "zh_colloquial",
+    "query": "有个连续函数想找它最低的地方",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-06-4",
+    "split": "dev",
+    "family": "scipy",
+    "track": "zh_colloquial",
+    "query": "计算一个曲线下面积近似是多少",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-06-5",
+    "split": "dev",
+    "family": "scipy",
+    "track": "zh_colloquial",
+    "query": "对信号做平滑看看趋势",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-07-1",
+    "split": "dev",
+    "family": "networkx",
+    "track": "zh_colloquial",
+    "query": "NetworkX 找连通分量",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-07-2",
+    "split": "dev",
+    "family": "networkx",
+    "track": "zh_colloquial",
+    "query": "从两个人的关系表整理成网络图",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-07-3",
+    "split": "dev",
+    "family": "networkx",
+    "track": "zh_colloquial",
+    "query": "想找从甲点到乙点最短的几步",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-07-4",
+    "split": "dev",
+    "family": "networkx",
+    "track": "zh_colloquial",
+    "query": "计算网络里连接最多的点",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-07-5",
+    "split": "dev",
+    "family": "networkx",
+    "track": "zh_colloquial",
+    "query": "把互不相通的几组节点分开",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-08-1",
+    "split": "holdout",
+    "family": "sympy",
+    "track": "zh_colloquial",
+    "query": "SymPy 对多项式因式分解",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-08-2",
+    "split": "holdout",
+    "family": "sympy",
+    "track": "zh_colloquial",
+    "query": "把这个方程求出准确的根",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-08-3",
+    "split": "holdout",
+    "family": "sympy",
+    "track": "zh_colloquial",
+    "query": "计算符号表达式的导数",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-08-4",
+    "split": "holdout",
+    "family": "sympy",
+    "track": "zh_colloquial",
+    "query": "将复杂代数式化简",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-08-5",
+    "split": "holdout",
+    "family": "sympy",
+    "track": "zh_colloquial",
+    "query": "用两个变量求联立方程",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-09-1",
+    "split": "holdout",
+    "family": "plotly",
+    "track": "zh_colloquial",
+    "query": "Plotly 图上添加悬浮数据",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-09-2",
+    "split": "holdout",
+    "family": "plotly",
+    "track": "zh_colloquial",
+    "query": "图表上希望可以拖拽缩放",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-09-3",
+    "split": "holdout",
+    "family": "plotly",
+    "track": "zh_colloquial",
+    "query": "三个曲线只想关掉其中一个",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-09-4",
+    "split": "holdout",
+    "family": "plotly",
+    "track": "zh_colloquial",
+    "query": "把图例名称改成短一点",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-09-5",
+    "split": "holdout",
+    "family": "plotly",
+    "track": "zh_colloquial",
+    "query": "日期横轴上标注关键时间",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-10-1",
+    "split": "holdout",
+    "family": "geopandas",
+    "track": "zh_colloquial",
+    "query": "GeoPandas 图层坐标转换",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-10-2",
+    "split": "holdout",
+    "family": "geopandas",
+    "track": "zh_colloquial",
+    "query": "把两个带地理坐标的表合起来",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-10-3",
+    "split": "holdout",
+    "family": "geopandas",
+    "track": "zh_colloquial",
+    "query": "找出落在多边形区域里的点",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-10-4",
+    "split": "holdout",
+    "family": "geopandas",
+    "track": "zh_colloquial",
+    "query": "图形边界出现不合法的形状",
+    "fault": "none"
+  },
+  {
+    "case_id": "zh_colloquial-10-5",
+    "split": "holdout",
+    "family": "geopandas",
+    "track": "zh_colloquial",
+    "query": "计算地图不同区域的面积",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-01-1",
+    "split": "holdout",
+    "family": "fastapi",
+    "track": "neighbor",
+    "query": "FastAPI validate a request body",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-01-2",
+    "split": "holdout",
+    "family": "fastapi",
+    "track": "neighbor",
+    "query": "FastAPI declare a response model",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-01-3",
+    "split": "holdout",
+    "family": "fastapi",
+    "track": "neighbor",
+    "query": "FastAPI add a query parameter",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-01-4",
+    "split": "holdout",
+    "family": "fastapi",
+    "track": "neighbor",
+    "query": "FastAPI generate OpenAPI docs",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-01-5",
+    "split": "holdout",
+    "family": "fastapi",
+    "track": "neighbor",
+    "query": "FastAPI test an in-memory endpoint",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-02-1",
+    "split": "dev",
+    "family": "flask",
+    "track": "neighbor",
+    "query": "Flask app route returning a template",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-02-2",
+    "split": "dev",
+    "family": "flask",
+    "track": "neighbor",
+    "query": "Flask register a blueprint",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-02-3",
+    "split": "dev",
+    "family": "flask",
+    "track": "neighbor",
+    "query": "Flask parse a query parameter",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-02-4",
+    "split": "dev",
+    "family": "flask",
+    "track": "neighbor",
+    "query": "Flask render Jinja view variables",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-02-5",
+    "split": "dev",
+    "family": "flask",
+    "track": "neighbor",
+    "query": "Flask test client response status",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-03-1",
+    "split": "holdout",
+    "family": "vite",
+    "track": "neighbor",
+    "query": "Vite set base path for static build",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-03-2",
+    "split": "holdout",
+    "family": "vite",
+    "track": "neighbor",
+    "query": "Vite declare module alias",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-03-3",
+    "split": "holdout",
+    "family": "vite",
+    "track": "neighbor",
+    "query": "Vite configure asset import",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-03-4",
+    "split": "holdout",
+    "family": "vite",
+    "track": "neighbor",
+    "query": "Vite split code by entry",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-03-5",
+    "split": "holdout",
+    "family": "vite",
+    "track": "neighbor",
+    "query": "Vite preview static output",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-04-1",
+    "split": "holdout",
+    "family": "rollup",
+    "track": "neighbor",
+    "query": "Rollup package ESM and CJS outputs",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-04-2",
+    "split": "holdout",
+    "family": "rollup",
+    "track": "neighbor",
+    "query": "Rollup library external dependencies",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-04-3",
+    "split": "holdout",
+    "family": "rollup",
+    "track": "neighbor",
+    "query": "Rollup configure multiple entry points",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-04-4",
+    "split": "holdout",
+    "family": "rollup",
+    "track": "neighbor",
+    "query": "Rollup generate source maps",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-04-5",
+    "split": "holdout",
+    "family": "rollup",
+    "track": "neighbor",
+    "query": "Rollup output filename conventions",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-05-1",
+    "split": "dev",
+    "family": "vue",
+    "track": "neighbor",
+    "query": "Vue computed property from props",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-05-2",
+    "split": "dev",
+    "family": "vue",
+    "track": "neighbor",
+    "query": "Vue child emit selection event",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-05-3",
+    "split": "dev",
+    "family": "vue",
+    "track": "neighbor",
+    "query": "Vue list key binding",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-05-4",
+    "split": "dev",
+    "family": "vue",
+    "track": "neighbor",
+    "query": "Vue component named slot",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-05-5",
+    "split": "dev",
+    "family": "vue",
+    "track": "neighbor",
+    "query": "Vue conditional rendered element",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-06-1",
+    "split": "dev",
+    "family": "svelte",
+    "track": "neighbor",
+    "query": "Svelte render keyed each list",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-06-2",
+    "split": "dev",
+    "family": "svelte",
+    "track": "neighbor",
+    "query": "Svelte create derived value",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-06-3",
+    "split": "dev",
+    "family": "svelte",
+    "track": "neighbor",
+    "query": "Svelte pass component props",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-06-4",
+    "split": "dev",
+    "family": "svelte",
+    "track": "neighbor",
+    "query": "Svelte conditional rendering",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-06-5",
+    "split": "dev",
+    "family": "svelte",
+    "track": "neighbor",
+    "query": "Svelte update state from button",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-07-1",
+    "split": "holdout",
+    "family": "hugo",
+    "track": "neighbor",
+    "query": "Hugo list taxonomy tags",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-07-2",
+    "split": "holdout",
+    "family": "hugo",
+    "track": "neighbor",
+    "query": "Hugo create a page bundle",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-07-3",
+    "split": "holdout",
+    "family": "hugo",
+    "track": "neighbor",
+    "query": "Hugo format frontmatter dates",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-07-4",
+    "split": "holdout",
+    "family": "hugo",
+    "track": "neighbor",
+    "query": "Hugo render shortcode",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-07-5",
+    "split": "holdout",
+    "family": "hugo",
+    "track": "neighbor",
+    "query": "Hugo configure navigation menu",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-08-1",
+    "split": "dev",
+    "family": "jekyll",
+    "track": "neighbor",
+    "query": "Jekyll show collection cards",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-08-2",
+    "split": "dev",
+    "family": "jekyll",
+    "track": "neighbor",
+    "query": "Jekyll Liquid loop on posts",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-08-3",
+    "split": "dev",
+    "family": "jekyll",
+    "track": "neighbor",
+    "query": "Jekyll set permalink format",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-08-4",
+    "split": "dev",
+    "family": "jekyll",
+    "track": "neighbor",
+    "query": "Jekyll include shared footer",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-08-5",
+    "split": "dev",
+    "family": "jekyll",
+    "track": "neighbor",
+    "query": "Jekyll paginate blog archive",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-09-1",
+    "split": "dev",
+    "family": "dask",
+    "track": "neighbor",
+    "query": "Dask divide CSV into partitions",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-09-2",
+    "split": "dev",
+    "family": "dask",
+    "track": "neighbor",
+    "query": "Dask lazy groupby aggregation",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-09-3",
+    "split": "dev",
+    "family": "dask",
+    "track": "neighbor",
+    "query": "Dask convert dataframe to delayed tasks",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-09-4",
+    "split": "dev",
+    "family": "dask",
+    "track": "neighbor",
+    "query": "Dask choose explicit partition count",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-09-5",
+    "split": "dev",
+    "family": "dask",
+    "track": "neighbor",
+    "query": "Dask inspect dataframe before compute",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-10-1",
+    "split": "dev",
+    "family": "ray",
+    "track": "neighbor",
+    "query": "Ray parallel map over local samples",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-10-2",
+    "split": "dev",
+    "family": "ray",
+    "track": "neighbor",
+    "query": "Ray collect results from bounded tasks",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-10-3",
+    "split": "dev",
+    "family": "ray",
+    "track": "neighbor",
+    "query": "Ray declare CPU resources on a task",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-10-4",
+    "split": "dev",
+    "family": "ray",
+    "track": "neighbor",
+    "query": "Ray share a read-only object reference",
+    "fault": "none"
+  },
+  {
+    "case_id": "neighbor-10-5",
+    "split": "dev",
+    "family": "ray",
+    "track": "neighbor",
+    "query": "Ray monitor completed tasks",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-01-1",
+    "split": "dev",
+    "family": "ansible",
+    "track": "good_notes",
+    "query": "Ansible preview an idempotent playbook",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-01-2",
+    "split": "dev",
+    "family": "ansible",
+    "track": "good_notes",
+    "query": "Ansible organize hosts by groups",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-01-3",
+    "split": "dev",
+    "family": "ansible",
+    "track": "good_notes",
+    "query": "Ansible use a variable in a template",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-01-4",
+    "split": "dev",
+    "family": "ansible",
+    "track": "good_notes",
+    "query": "Ansible validate inventory format",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-01-5",
+    "split": "dev",
+    "family": "ansible",
+    "track": "good_notes",
+    "query": "Ansible check expected file permissions",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-02-1",
+    "split": "holdout",
+    "family": "systemd",
+    "track": "good_notes",
+    "query": "Systemd inspect service running state",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-02-2",
+    "split": "holdout",
+    "family": "systemd",
+    "track": "good_notes",
+    "query": "Systemd view a unit file configuration",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-02-3",
+    "split": "holdout",
+    "family": "systemd",
+    "track": "good_notes",
+    "query": "Systemd compare startup dependencies",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-02-4",
+    "split": "holdout",
+    "family": "systemd",
+    "track": "good_notes",
+    "query": "Systemd understand timer schedule",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-02-5",
+    "split": "holdout",
+    "family": "systemd",
+    "track": "good_notes",
+    "query": "Systemd inspect failure status in a sample unit",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-03-1",
+    "split": "dev",
+    "family": "prometheus",
+    "track": "good_notes",
+    "query": "Prometheus calculate sample per minute request rate",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-03-2",
+    "split": "dev",
+    "family": "prometheus",
+    "track": "good_notes",
+    "query": "Prometheus aggregate counters by label",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-03-3",
+    "split": "dev",
+    "family": "prometheus",
+    "track": "good_notes",
+    "query": "Prometheus graph a gauge value",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-03-4",
+    "split": "dev",
+    "family": "prometheus",
+    "track": "good_notes",
+    "query": "Prometheus compare sample histograms",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-03-5",
+    "split": "dev",
+    "family": "prometheus",
+    "track": "good_notes",
+    "query": "Prometheus check missing metric labels",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-04-1",
+    "split": "holdout",
+    "family": "grafana",
+    "track": "good_notes",
+    "query": "Grafana dashboard units per panel",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-04-2",
+    "split": "holdout",
+    "family": "grafana",
+    "track": "good_notes",
+    "query": "Grafana compare two dashboard time ranges",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-04-3",
+    "split": "holdout",
+    "family": "grafana",
+    "track": "good_notes",
+    "query": "Grafana rename sample graph legend",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-04-4",
+    "split": "holdout",
+    "family": "grafana",
+    "track": "good_notes",
+    "query": "Grafana define category dashboard variable",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-04-5",
+    "split": "holdout",
+    "family": "grafana",
+    "track": "good_notes",
+    "query": "Grafana organize sample panels into rows",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-05-1",
+    "split": "dev",
+    "family": "kustomize",
+    "track": "good_notes",
+    "query": "Kustomize inspect staging namespace overlay",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-05-2",
+    "split": "dev",
+    "family": "kustomize",
+    "track": "good_notes",
+    "query": "Kustomize add common label to overlays",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-05-3",
+    "split": "dev",
+    "family": "kustomize",
+    "track": "good_notes",
+    "query": "Kustomize compare local rendered resource versions",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-05-4",
+    "split": "dev",
+    "family": "kustomize",
+    "track": "good_notes",
+    "query": "Kustomize patch replica count in sample YAML",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-05-5",
+    "split": "dev",
+    "family": "kustomize",
+    "track": "good_notes",
+    "query": "Kustomize maintain base and overlay folders",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-06-1",
+    "split": "dev",
+    "family": "rsync",
+    "track": "good_notes",
+    "query": "Rsync preview copy without changing files",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-06-2",
+    "split": "dev",
+    "family": "rsync",
+    "track": "good_notes",
+    "query": "Rsync compare relative folder structure",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-06-3",
+    "split": "dev",
+    "family": "rsync",
+    "track": "good_notes",
+    "query": "Rsync filter temporary files from sample listing",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-06-4",
+    "split": "dev",
+    "family": "rsync",
+    "track": "good_notes",
+    "query": "Rsync preserve modification time on a planned copy",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-06-5",
+    "split": "dev",
+    "family": "rsync",
+    "track": "good_notes",
+    "query": "Rsync understand trailing slash copy semantics",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-07-1",
+    "split": "dev",
+    "family": "nginx",
+    "track": "good_notes",
+    "query": "Nginx read local example server block",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-07-2",
+    "split": "dev",
+    "family": "nginx",
+    "track": "good_notes",
+    "query": "Nginx compare location ordering",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-07-3",
+    "split": "dev",
+    "family": "nginx",
+    "track": "good_notes",
+    "query": "Nginx inspect cache configuration of a sample static site",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-07-4",
+    "split": "dev",
+    "family": "nginx",
+    "track": "good_notes",
+    "query": "Nginx label access log fields in a sample configuration",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-07-5",
+    "split": "dev",
+    "family": "nginx",
+    "track": "good_notes",
+    "query": "Nginx validate example config syntax offline",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-08-1",
+    "split": "holdout",
+    "family": "postgresql",
+    "track": "good_notes",
+    "query": "PostgreSQL compare query plans on sample tables",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-08-2",
+    "split": "holdout",
+    "family": "postgresql",
+    "track": "good_notes",
+    "query": "PostgreSQL inspect numeric column types",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-08-3",
+    "split": "holdout",
+    "family": "postgresql",
+    "track": "good_notes",
+    "query": "PostgreSQL calculate table group counts",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-08-4",
+    "split": "holdout",
+    "family": "postgresql",
+    "track": "good_notes",
+    "query": "PostgreSQL understand sample transaction isolation",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-08-5",
+    "split": "holdout",
+    "family": "postgresql",
+    "track": "good_notes",
+    "query": "PostgreSQL list sample schema views",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-09-1",
+    "split": "holdout",
+    "family": "cmake",
+    "track": "good_notes",
+    "query": "CMake add static library target",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-09-2",
+    "split": "holdout",
+    "family": "cmake",
+    "track": "good_notes",
+    "query": "CMake target include directories",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-09-3",
+    "split": "holdout",
+    "family": "cmake",
+    "track": "good_notes",
+    "query": "CMake separate debug and release options",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-09-4",
+    "split": "holdout",
+    "family": "cmake",
+    "track": "good_notes",
+    "query": "CMake define sample target compile features",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-09-5",
+    "split": "holdout",
+    "family": "cmake",
+    "track": "good_notes",
+    "query": "CMake organize source paths",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-10-1",
+    "split": "dev",
+    "family": "meson",
+    "track": "good_notes",
+    "query": "Meson declare executable source list",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-10-2",
+    "split": "dev",
+    "family": "meson",
+    "track": "good_notes",
+    "query": "Meson add tests to a sample project",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-10-3",
+    "split": "dev",
+    "family": "meson",
+    "track": "good_notes",
+    "query": "Meson choose build type",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-10-4",
+    "split": "dev",
+    "family": "meson",
+    "track": "good_notes",
+    "query": "Meson declare local dependency",
+    "fault": "none"
+  },
+  {
+    "case_id": "good_notes-10-5",
+    "split": "dev",
+    "family": "meson",
+    "track": "good_notes",
+    "query": "Meson organize subdirectories",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-01-1",
+    "split": "holdout",
+    "family": "tokio",
+    "track": "outside",
+    "query": "Describe a Tokio buffered stream",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-01-2",
+    "split": "holdout",
+    "family": "tokio",
+    "track": "outside",
+    "query": "Build independent timers with Tokio",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-01-3",
+    "split": "holdout",
+    "family": "tokio",
+    "track": "outside",
+    "query": "Tokio await two local computations together",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-01-4",
+    "split": "holdout",
+    "family": "tokio",
+    "track": "outside",
+    "query": "Tokio handle a closed channel",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-01-5",
+    "split": "holdout",
+    "family": "tokio",
+    "track": "outside",
+    "query": "Tokio compare async task lifetimes",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-02-1",
+    "split": "dev",
+    "family": "terraform",
+    "track": "outside",
+    "query": "Terraform calculate planned tag changes",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-02-2",
+    "split": "dev",
+    "family": "terraform",
+    "track": "outside",
+    "query": "Terraform model two local modules",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-02-3",
+    "split": "dev",
+    "family": "terraform",
+    "track": "outside",
+    "query": "Terraform use a local variable map",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-02-4",
+    "split": "dev",
+    "family": "terraform",
+    "track": "outside",
+    "query": "Terraform compare plan output",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-02-5",
+    "split": "dev",
+    "family": "terraform",
+    "track": "outside",
+    "query": "Terraform organize outputs by module",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-03-1",
+    "split": "holdout",
+    "family": "sourdough",
+    "track": "outside",
+    "query": "Estimate sourdough proofing time",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-03-2",
+    "split": "holdout",
+    "family": "sourdough",
+    "track": "outside",
+    "query": "Feed a starter before breakfast",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-03-3",
+    "split": "holdout",
+    "family": "sourdough",
+    "track": "outside",
+    "query": "Compare crumb after hydration changes",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-03-4",
+    "split": "holdout",
+    "family": "sourdough",
+    "track": "outside",
+    "query": "Choose a banneton size",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-03-5",
+    "split": "holdout",
+    "family": "sourdough",
+    "track": "outside",
+    "query": "Prevent bread crust getting too hard",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-04-1",
+    "split": "dev",
+    "family": "travel",
+    "track": "outside",
+    "query": "Kyoto garden itinerary",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-04-2",
+    "split": "dev",
+    "family": "travel",
+    "track": "outside",
+    "query": "Find time between Osaka train transfers",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-04-3",
+    "split": "dev",
+    "family": "travel",
+    "track": "outside",
+    "query": "Pack a raincoat for a city walk",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-04-4",
+    "split": "dev",
+    "family": "travel",
+    "track": "outside",
+    "query": "Plan a quiet museum morning",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-04-5",
+    "split": "dev",
+    "family": "travel",
+    "track": "outside",
+    "query": "Compare temple opening times",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-05-1",
+    "split": "holdout",
+    "family": "origami",
+    "track": "outside",
+    "query": "Fold a paper crane",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-05-2",
+    "split": "holdout",
+    "family": "origami",
+    "track": "outside",
+    "query": "Choose square paper for a box",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-05-3",
+    "split": "holdout",
+    "family": "origami",
+    "track": "outside",
+    "query": "Learn valley fold",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-05-4",
+    "split": "holdout",
+    "family": "origami",
+    "track": "outside",
+    "query": "Make a paper bookmark",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-05-5",
+    "split": "holdout",
+    "family": "origami",
+    "track": "outside",
+    "query": "Fold an origami lotus",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-06-1",
+    "split": "dev",
+    "family": "gardening",
+    "track": "outside",
+    "query": "Grow rosemary indoors",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-06-2",
+    "split": "dev",
+    "family": "gardening",
+    "track": "outside",
+    "query": "Water basil after repotting",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-06-3",
+    "split": "dev",
+    "family": "gardening",
+    "track": "outside",
+    "query": "Pick shade-tolerant balcony plants",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-06-4",
+    "split": "dev",
+    "family": "gardening",
+    "track": "outside",
+    "query": "Improve soil drainage",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-06-5",
+    "split": "dev",
+    "family": "gardening",
+    "track": "outside",
+    "query": "Trim lavender after flowering",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-07-1",
+    "split": "dev",
+    "family": "music_theory",
+    "track": "outside",
+    "query": "Explain intervals without audio",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-07-2",
+    "split": "dev",
+    "family": "music_theory",
+    "track": "outside",
+    "query": "Identify the definition of major scale",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-07-3",
+    "split": "dev",
+    "family": "music_theory",
+    "track": "outside",
+    "query": "Compare triads in music theory",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-07-4",
+    "split": "dev",
+    "family": "music_theory",
+    "track": "outside",
+    "query": "Explain what a cadence means",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-07-5",
+    "split": "dev",
+    "family": "music_theory",
+    "track": "outside",
+    "query": "Define key signature",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-08-1",
+    "split": "dev",
+    "family": "sewing",
+    "track": "outside",
+    "query": "Sew a hem by hand",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-08-2",
+    "split": "dev",
+    "family": "sewing",
+    "track": "outside",
+    "query": "Choose fabric for a tote bag",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-08-3",
+    "split": "dev",
+    "family": "sewing",
+    "track": "outside",
+    "query": "Measure seam allowance",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-08-4",
+    "split": "dev",
+    "family": "sewing",
+    "track": "outside",
+    "query": "Repair a loose button",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-08-5",
+    "split": "dev",
+    "family": "sewing",
+    "track": "outside",
+    "query": "Mark a fabric dart",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-09-1",
+    "split": "holdout",
+    "family": "fitness",
+    "track": "outside",
+    "query": "Plan gentle stretching after a desk day",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-09-2",
+    "split": "holdout",
+    "family": "fitness",
+    "track": "outside",
+    "query": "Count walking time",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-09-3",
+    "split": "holdout",
+    "family": "fitness",
+    "track": "outside",
+    "query": "Choose a warmup routine",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-09-4",
+    "split": "holdout",
+    "family": "fitness",
+    "track": "outside",
+    "query": "Explain rest day scheduling",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-09-5",
+    "split": "holdout",
+    "family": "fitness",
+    "track": "outside",
+    "query": "Track flexibility progress",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-10-1",
+    "split": "dev",
+    "family": "cooking",
+    "track": "outside",
+    "query": "红烧豆腐调味步骤",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-10-2",
+    "split": "dev",
+    "family": "cooking",
+    "track": "outside",
+    "query": "怎么处理切开的牛油果",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-10-3",
+    "split": "dev",
+    "family": "cooking",
+    "track": "outside",
+    "query": "面条煮好后如何沥水",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-10-4",
+    "split": "dev",
+    "family": "cooking",
+    "track": "outside",
+    "query": "准备一碗燕麦早餐",
+    "fault": "none"
+  },
+  {
+    "case_id": "outside-10-5",
+    "split": "dev",
+    "family": "cooking",
+    "track": "outside",
+    "query": "怎样切洋葱丁",
+    "fault": "none"
+  },
+  {
+    "case_id": "unavailable-01-1",
+    "split": "dev",
+    "family": "rmarkdown",
+    "track": "unavailable",
+    "query": "RMarkdown render a notebook",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-01-2",
+    "split": "dev",
+    "family": "rmarkdown",
+    "track": "unavailable",
+    "query": "RMarkdown format a table",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-01-3",
+    "split": "dev",
+    "family": "rmarkdown",
+    "track": "unavailable",
+    "query": "RMarkdown use section headings",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-01-4",
+    "split": "dev",
+    "family": "rmarkdown",
+    "track": "unavailable",
+    "query": "RMarkdown add figure caption",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-01-5",
+    "split": "dev",
+    "family": "rmarkdown",
+    "track": "unavailable",
+    "query": "RMarkdown set document title",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-02-1",
+    "split": "holdout",
+    "family": "quarto",
+    "track": "unavailable",
+    "query": "Quarto render report",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-02-2",
+    "split": "holdout",
+    "family": "quarto",
+    "track": "unavailable",
+    "query": "Quarto compare output formats",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-02-3",
+    "split": "holdout",
+    "family": "quarto",
+    "track": "unavailable",
+    "query": "Quarto organize notebook sections",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-02-4",
+    "split": "holdout",
+    "family": "quarto",
+    "track": "unavailable",
+    "query": "Quarto configure figure size",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-02-5",
+    "split": "holdout",
+    "family": "quarto",
+    "track": "unavailable",
+    "query": "Quarto choose table caption",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-03-1",
+    "split": "holdout",
+    "family": "bokeh",
+    "track": "unavailable",
+    "query": "Bokeh scatter graph",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-03-2",
+    "split": "holdout",
+    "family": "bokeh",
+    "track": "unavailable",
+    "query": "Bokeh axis title",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-03-3",
+    "split": "holdout",
+    "family": "bokeh",
+    "track": "unavailable",
+    "query": "Bokeh linked plots",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-03-4",
+    "split": "holdout",
+    "family": "bokeh",
+    "track": "unavailable",
+    "query": "Bokeh set hover labels",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-03-5",
+    "split": "holdout",
+    "family": "bokeh",
+    "track": "unavailable",
+    "query": "Bokeh color categories",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-04-1",
+    "split": "holdout",
+    "family": "pydantic",
+    "track": "unavailable",
+    "query": "Pydantic validate integer field",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-04-2",
+    "split": "holdout",
+    "family": "pydantic",
+    "track": "unavailable",
+    "query": "Pydantic convert sample model to dict",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-04-3",
+    "split": "holdout",
+    "family": "pydantic",
+    "track": "unavailable",
+    "query": "Pydantic nested sample model",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-04-4",
+    "split": "holdout",
+    "family": "pydantic",
+    "track": "unavailable",
+    "query": "Pydantic missing optional field",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-04-5",
+    "split": "holdout",
+    "family": "pydantic",
+    "track": "unavailable",
+    "query": "Pydantic default value",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-05-1",
+    "split": "dev",
+    "family": "ruff",
+    "track": "unavailable",
+    "query": "Ruff check import order",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-05-2",
+    "split": "dev",
+    "family": "ruff",
+    "track": "unavailable",
+    "query": "Ruff compare line formatting",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-05-3",
+    "split": "dev",
+    "family": "ruff",
+    "track": "unavailable",
+    "query": "Ruff inspect naming rules",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-05-4",
+    "split": "dev",
+    "family": "ruff",
+    "track": "unavailable",
+    "query": "Ruff organize local config",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-05-5",
+    "split": "dev",
+    "family": "ruff",
+    "track": "unavailable",
+    "query": "Ruff review unused imports",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-06-1",
+    "split": "dev",
+    "family": "hatch",
+    "track": "unavailable",
+    "query": "Hatch describe build configuration",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-06-2",
+    "split": "dev",
+    "family": "hatch",
+    "track": "unavailable",
+    "query": "Hatch list sample environment names",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-06-3",
+    "split": "dev",
+    "family": "hatch",
+    "track": "unavailable",
+    "query": "Hatch select local package version",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-06-4",
+    "split": "dev",
+    "family": "hatch",
+    "track": "unavailable",
+    "query": "Hatch inspect build files",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-06-5",
+    "split": "dev",
+    "family": "hatch",
+    "track": "unavailable",
+    "query": "Hatch configure test environment",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-07-1",
+    "split": "dev",
+    "family": "poetry",
+    "track": "unavailable",
+    "query": "Poetry compare dependency groups",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-07-2",
+    "split": "dev",
+    "family": "poetry",
+    "track": "unavailable",
+    "query": "Poetry show project metadata",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-07-3",
+    "split": "dev",
+    "family": "poetry",
+    "track": "unavailable",
+    "query": "Poetry inspect lockfile",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-07-4",
+    "split": "dev",
+    "family": "poetry",
+    "track": "unavailable",
+    "query": "Poetry specify version constraints",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-07-5",
+    "split": "dev",
+    "family": "poetry",
+    "track": "unavailable",
+    "query": "Poetry organize sample project",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-08-1",
+    "split": "dev",
+    "family": "nox",
+    "track": "unavailable",
+    "query": "Nox define test sessions",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-08-2",
+    "split": "dev",
+    "family": "nox",
+    "track": "unavailable",
+    "query": "Nox compare Python interpreter versions",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-08-3",
+    "split": "dev",
+    "family": "nox",
+    "track": "unavailable",
+    "query": "Nox select session labels",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-08-4",
+    "split": "dev",
+    "family": "nox",
+    "track": "unavailable",
+    "query": "Nox parameterize sample tests",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-08-5",
+    "split": "dev",
+    "family": "nox",
+    "track": "unavailable",
+    "query": "Nox configure session dependencies",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-09-1",
+    "split": "dev",
+    "family": "tox",
+    "track": "unavailable",
+    "query": "Tox configure test environment matrix",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-09-2",
+    "split": "dev",
+    "family": "tox",
+    "track": "unavailable",
+    "query": "Tox inspect factor substitutions",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-09-3",
+    "split": "dev",
+    "family": "tox",
+    "track": "unavailable",
+    "query": "Tox set examples of testenv names",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-09-4",
+    "split": "dev",
+    "family": "tox",
+    "track": "unavailable",
+    "query": "Tox compare interpreter targets",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-09-5",
+    "split": "dev",
+    "family": "tox",
+    "track": "unavailable",
+    "query": "Tox describe local lint environment",
+    "fault": "search_limited"
+  },
+  {
+    "case_id": "unavailable-10-1",
+    "split": "holdout",
+    "family": "pixi",
+    "track": "unavailable",
+    "query": "Pixi define project dependencies",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-10-2",
+    "split": "holdout",
+    "family": "pixi",
+    "track": "unavailable",
+    "query": "Pixi inspect environment manifest",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-10-3",
+    "split": "holdout",
+    "family": "pixi",
+    "track": "unavailable",
+    "query": "Pixi compare dev environments",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-10-4",
+    "split": "holdout",
+    "family": "pixi",
+    "track": "unavailable",
+    "query": "Pixi label sample tasks",
+    "fault": "transport_unavailable"
+  },
+  {
+    "case_id": "unavailable-10-5",
+    "split": "holdout",
+    "family": "pixi",
+    "track": "unavailable",
+    "query": "Pixi review version constraint",
+    "fault": "transport_unavailable"
+  }
+]
