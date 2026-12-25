@@ -47,8 +47,10 @@ jobs:
           : "${SIGN_KEY:?Configure SKILLGUARD_INDEX_SIGN_KEY}"
           umask 077
           key="$(mktemp)"
-          trap 'rm -f "$key"' EXIT
-          printf '%s\n' "$SIGN_KEY" > "$key"
+          trap 'rm -f "$key" "$key.pub"' EXIT
+          printf '%s\n' "$SIGN_KEY" | tr -d '\r' > "$key"
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" > "$key.pub"
           ssh-keygen -Y sign -f "$key" -n skillguard-index assets/manifest.json
       - name: Publish rolling release
         env:
