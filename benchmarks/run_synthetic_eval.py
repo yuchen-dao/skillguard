@@ -36,7 +36,10 @@ UNAVAILABLE = {"rate_limited", "fetch_incomplete", "budget_exhausted", "review_i
 
 
 def hashes():
-    return {name: hashlib.sha256((DATA / name).read_bytes()).hexdigest() for name in FILES}
+    return {
+        name: hashlib.sha256((DATA / name).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        for name in FILES
+    }
 
 
 def load_dataset():

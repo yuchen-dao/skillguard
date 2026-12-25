@@ -60,8 +60,12 @@ class WorkBuddyTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.enterContext(patch.dict(os.environ, SKILLGUARD_EXTRA_DIRS=""))
-        self.enterContext(patch("skillguard.retriever.get_bge_encoder", return_value=None))
+        for _p in (
+            patch.dict(os.environ, SKILLGUARD_EXTRA_DIRS=""),
+            patch("skillguard.retriever.get_bge_encoder", return_value=None),
+        ):
+            _p.start()
+            self.addCleanup(_p.stop)
         self.calls = []
         self.queries = []
         self.index = resolve_asset_path("data/public_skill_index.json.gz")
@@ -271,7 +275,7 @@ class WorkBuddyTests(unittest.TestCase):
                     self.assertEqual(result["local_rejected_reasons"]["catalog_identity_mismatch"], 1)
                 else:
                     self.assertEqual((chosen["root_id"], chosen["rel_path"]), (expected, "."))
-                    self.assertEqual(Path(chosen["abs_path"]), roots[1 if expected == "extra:1" else 0])
+                    self.assertEqual(Path(chosen["abs_path"]).resolve(), roots[1 if expected == "extra:1" else 0].resolve())
         self.assertEqual(self.calls, [])
 
     def test_extra_dirs_environment_mcp(self):

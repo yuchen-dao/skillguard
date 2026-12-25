@@ -26,9 +26,13 @@ class ChineseDocumentationTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.enterContext(patch("skillguard.bilingual_dict.load_cedict", return_value={}))
-        self.enterContext(patch("skillguard.online_discovery._probe_github_token", return_value=None))
-        self.enterContext(patch("skillguard.retriever.get_bge_encoder", return_value=None))
+        for _p in (
+            patch("skillguard.bilingual_dict.load_cedict", return_value={}),
+            patch("skillguard.online_discovery._probe_github_token", return_value=None),
+            patch("skillguard.retriever.get_bge_encoder", return_value=None),
+        ):
+            _p.start()
+            self.addCleanup(_p.stop)
         self.calls = []
         self.queries = []
 

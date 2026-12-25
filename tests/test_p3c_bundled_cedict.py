@@ -57,7 +57,7 @@ class BundledDictionaryTests(unittest.TestCase):
         fixture = self.root / "fixture-only.txt"
         fixture.write_text("古典 古典 [gu3 dian3] /classical/\n", encoding="utf-8", newline="\n")
         local = import_dictionary(fixture, self.root / "absent", data_version="test-only")
-        self.assertEqual(resolve_cedict_path(), Path(local["path"]))
+        self.assertEqual(resolve_cedict_path().resolve(), Path(local["path"]).resolve())
         self.assertEqual(cedict_status()["entry_count"], 1)
         self.assertEqual(translate_zh_terms("古典"), [("古典", ["classical"])])
 

@@ -103,10 +103,14 @@ class SemanticIntegrationTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.enterContext(patch("skillguard.online_discovery._probe_github_token", return_value=None))
-        self.enterContext(patch("skillguard.retriever.get_bge_encoder", return_value=None))
-        self.enterContext(patch("skillguard.llm_refiner.refine_search_queries",
-                                side_effect=AssertionError("Old adapter must remain unused")))
+        for _p in (
+            patch("skillguard.online_discovery._probe_github_token", return_value=None),
+            patch("skillguard.retriever.get_bge_encoder", return_value=None),
+            patch("skillguard.llm_refiner.refine_search_queries",
+                  side_effect=AssertionError("Old adapter must remain unused")),
+        ):
+            _p.start()
+            self.addCleanup(_p.stop)
         self.calls = []
         self.queries = []
         self.mock = MockPlanner()

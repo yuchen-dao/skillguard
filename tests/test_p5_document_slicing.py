@@ -30,9 +30,13 @@ class DocumentationSlicingTests(unittest.TestCase):
         tm = TemporaryDirectory()
         self.addCleanup(tm.cleanup)
         self.temp = Path(tm.name)
-        self.enterContext(patch("skillguard.context_trimmer.get_bge_encoder", return_value=None))
-        self.enterContext(patch("skillguard.retriever.get_bge_encoder", return_value=None))
-        self.enterContext(patch("skillguard.online_discovery._probe_github_token", return_value=None))
+        for _p in (
+            patch("skillguard.context_trimmer.get_bge_encoder", return_value=None),
+            patch("skillguard.retriever.get_bge_encoder", return_value=None),
+            patch("skillguard.online_discovery._probe_github_token", return_value=None),
+        ):
+            _p.start()
+            self.addCleanup(_p.stop)
 
     def package(self, root=None, *, overview_only=False, chinese_check=False, small=False):
         p = (root or self.temp) / "spreadsheet-notes"

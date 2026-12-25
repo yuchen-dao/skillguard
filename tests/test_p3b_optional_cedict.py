@@ -126,7 +126,7 @@ class OptionalDictionaryTests(unittest.TestCase):
         bundle = fake_package / "_assets" / "data"
         meta = import_dictionary(self.source, bundle, data_version=VERSION)
         with patch("skillguard.bilingual_dict.__file__", str(fake_package / "bilingual_dict.py")):
-            self.assertEqual(resolve_cedict_path(), Path(meta["path"]))
+            self.assertEqual(resolve_cedict_path().resolve(), Path(meta["path"]).resolve())
             self.assertEqual(cedict_status()["status"], "ready_imported")
             self.assertEqual(translate_zh_terms("古典"), [("古典", ["classical", "reference"])])
             manifest_path(Path(meta["path"])).unlink()
